@@ -254,7 +254,7 @@ Play checklist:
 - [ ] VariantSwitcher: Newton↔PhysX flips root + nested components
 - [ ] Env variant selections match renamed options
 - [ ] 4WS: steer tracks before wheels push; `vy`+yaw does not scrub
-- [ ] Optical `Camera` under camera_link looks along +Z (Rx180); no ROS until asked
+- [ ] Optical `Camera` under camera_link looks along +Z (Rx180). URDF rpy quat is row-vector transposed — see reference. `mid360` instance adds `rotateX:unitsResolve=90`
 - [ ] Nested dexhand: parent self-col ON + NonDexHand + EE excludes (Piper Revo / Split Aloha)
 
 ---

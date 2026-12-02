@@ -2,7 +2,7 @@
 version = "0.1.0"
 category = "Simulation"
 title = "舵轮控制节点"
-description = "OmniGraph swerve controller used by Linkhou S2 and Taku chassis graphs. Replaces omni.graph.scriptnode.ScriptNode so opening a stage does not disable every graph."
+description = "Generic four-wheel steer OmniGraph node. Wheel centers, joint names, and stop behavior are inputs on each chassis graph."
 authors = ["FiveAges"]
 keywords = ["isaac", "omnigraph", "steering"]
 

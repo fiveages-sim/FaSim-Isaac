@@ -68,6 +68,10 @@ Put list-ops **inside** the prim body `{ }`, not in the `def "…" ( … )` spec
 
 Physics layer opinions should **win** over Side for drive/mimic when `Physics=physx` (verify with `GetPropertyStack`).
 
+**Explicit `rel isaac:physics:robotJoints = [...]` replaces** a weaker `prepend`. `delete rel` plus `prepend` in the Side file still concatenates with `Robot/robot.usda`'s prepend, so deactivated default joints stay in the list (Galbot Ge103).
+
+Single-sided gripper mirrored onto the other arm (Ge103 right): **do not** set root `scale=(1,-1,1)`. PhysX will not cook `det<0` collision meshes; hulls stay on the unmirrored pose while visuals flip. Root stays `(1,1,1)`. Collision meshes are Y-flipped copies (`*_yflip`, local scale 1). Visuals use local `Sy=-1`. Links, joints, and COM use `t'=(x,-y,z)`, `R'=Sy·R·Sy`. Axis X or Z also `localRot × Ry(180)` and limits negate-and-swap. Same bake as dexhand skill reference §K.
+
 ### AdaptiveGripperController (OCS2)
 
 Source: `ros2_ws/.../adaptive_gripper_controller.cpp`
@@ -156,6 +160,8 @@ Prefer:
 
 After renaming variant **options**, update env selections or components never load and nested overs become no-ops.
 
+Authored selections on the **child root** (`Graph=none`, `ROS=none`, `Sensor=none`, `Physics=physx`) are stronger than a later parent variant (`ROS=fiveages`, `Sensor=sensors`). Galbot S1: those defaults on SteeringChassis and Arms blocked the parent overs. Remove the selection from the child asset; keep the `variantSet`. Attribute opinions have the same order: a chassis graph `ReadSimTime.resetOnStop=0` beats `payloads/ROS/fiveages.usda`. Put the winning value on the **mount** payload (stronger than the ROS variant).
+
 ---
 
 ## Articulation merge checklist
@@ -167,7 +173,8 @@ After renaming variant **options**, update env selections or components never lo
 | Arm / EE child root | ArtRoot on `root_joint` (not base link); mount `active = false` **only** — do not delete ArtRoot APIs on `root_joint` |
 | `robotJoints` | Includes chassis + arms + **active** gripper joints under merged tree |
 | Controller target | Nested chassis `ArticulationController.targetPrim` → **parent root** (merged DOFs) |
-| Odometry | Nested `ComputeOdometry.chassisPrim` → parent `base_footprint` / `base_link` |
+| Odometry | `ComputeOdometry.chassisPrim` = chassis rigid body. Dynamic TF child (`chassisFrameId`, `TFOdom2Robot.childFrameId`) = info `model_information.baseFrame`, not that prim's name |
+| Solver | Wheeled humanoid ArtRoot: `solverPosition=64`, `solverVelocity=4`, `sleepThreshold=5e-5`, `stabilizationThreshold=1e-5` (W2). Chassis-only often stays 32/1 |
 | Joint names | Authored `token[]`, matching URDF / OCS2 / wheel names |
 
 ---
@@ -286,6 +293,10 @@ Split Aloha: `payloads/Physics/body_self_collision_mute.usda` (physx subLayer) i
 
 USD Camera looks **−Z**; ROS/optical `camera_link` looks **+Z** → child Camera `orient = (0, 1, 0, 0)` (Rx180). Sibling of the visual mesh — **not** under dabai’s compensation xform (`orient` + `rotateX:unitsResolve`).
 
+URDF `rpy` is the column-vector rotation `Rz(yaw)·Ry(pitch)·Rx(roll)`. USDA applies `quatd` as a **row vector** (`v * R`), so pasting that quaternion's `(w,x,y,z)` uses the **transpose**. Galbot S1 head cameras (`rpy=(-104.75°, 0, -90°)`) then looked along +Y instead of forward and 14.75° down. Build the quat from the matrix whose **rows** are the desired local axes in the parent, then keep the child Camera at Rx180.
+
+Livox `robots/sensors/mid360.usd` is rotated relative to the URDF link. Keep the xacro `xyz/rpy` on `column_lidar` / `head_lidar` / `chassis_lidar`. On the **instance**: identity orient plus `xformOp:rotateX:unitsResolve = 90`, and put that op **after scale** in `xformOpOrder`. Without it the head and column (back) lidars point 90° off the chassis mount. Do not parent an optical Camera under this compensation xform.
+
 Aperture from FOV (`f` = Isaac default 18.147562): `aperture = 2 f tan(fov/2)`. Split Aloha lift dabai RGB **16:9 H86° V55° D93.5°±3°** → `horizontalAperture=33.84575` `verticalAperture=18.89405`. **4:3 H64° V55°** is a horizontal crop of the same lens — do not author a second Camera.
 
 ### Piper Revo1 / Revo2 EE (tcp)
@@ -323,6 +334,10 @@ Do not copy Revo2 identity onto Revo1 (stays palm-down). Flange visual is a **tc
 | Pitch nod on accel | High upper COM, short wheelbase | Lower box COM z + chassis ballast; do not just raise `Iyy` |
 | Nested Revo fingers penetrate | Parent self-col off or no EE excludes | Parent self-col ON + NonDexHand + `dexhand_self_collision` Revo excludes |
 | Camera looks backward / through housing | Camera under dabai xform, or no Rx180 | Sibling of mesh on optical link; `orient=(0,1,0,0)` |
+| Camera looks sideways (90° yaw) | URDF rpy quat pasted into USDA | Row-vector quat: rows of R are the local axes. Child stays Rx180 |
+| mid360 points the wrong way | Instance is identity inside a correct link xform | `rotateX:unitsResolve=90` on the mid360 prim, after scale |
+| Gripper Side=right collisions stay unmirrored | Root `Sy=-1`; PhysX drops det<0 hulls | Root `(1,1,1)`; collision `*_yflip`; visual local `Sy=-1` |
+| `world→<baseFrame>` missing, base locked | Odom child ≠ info `baseFrame`, or that edge is static | Read `model_information.baseFrame`. Dynamic `odom→` that name. WBC ignores `/tf_static` |
 | Revo1 still palm-down | Identity / old Rx90·Rz90 only | Revo1 `Rx(+90)`; right + `Rz(+180)` |
 | Piper gripper both pads same side | Copied ARX `gearing=-1` on co-axial fingers | PhysX `gearing=+1`, Newton `mimicCoef1=-1` |
 

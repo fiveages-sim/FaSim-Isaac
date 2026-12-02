@@ -277,6 +277,27 @@ Fix = restore that graph's own `ReadSimTime` (`resetOnStop=1`). After any bulk
 edit, grep that every `Graph/<X>/ReadSimTime.outputs` reference still has a
 matching node definition.
 
+**Every** `ReadSimTime` that stamps `/clock`, `/odom`, or TF must set
+`resetOnStop=1` when `ROS=fiveages` is on. Stop→Play restarts `/clock` at 0;
+a chassis node left at `0` keeps the previous stamp and the two clocks diverge.
+Galbot S1: `ROS_Clock` plus `steering_wheel_controller/ReadSimTime` and
+`ROS_Odometry/ReadSimTime`. The chassis **mount** is a stronger opinion than
+`payloads/ROS/fiveages.usda`, so writing `resetOnStop=1` only on the fiveages
+clock does not flip `resetOnStop=0` inside the chassis graph. Author it on the
+mount (`payloads/Chassis/*.usda`), same place as `chassisFrameId`.
+
+WBC `lookupTransform(world, baseFrame)` only ingests **dynamic** `/tf`
+(`setTransform(..., is_static=false)`). `baseFrame` is
+`model_information.baseFrame` in the info file that controller loads
+(`mobile_base_tcp.info` / `task.info` — Galbot S1 and W2 are
+`base_footprint`; TRON2 and many arms are `base_link`). Do not hard-code
+the child frame. `ComputeOdometry.chassisPrim` is the rigid body you measure;
+`PublisherOdometry.chassisFrameId` and `TFOdom2Robot.childFrameId` are that
+info name, which may differ from the prim. A `staticPublisher=1` extra edge
+does not unlock mobile-base planning. S1 published `odom → base_link` while
+the info asked for `base_footprint` → 5s timeout, base locked at the origin.
+RSP still owns the rest of the link tree on `/tf_static`.
+
 **After the fix:** CM `period` is a steady `0.005 s` (`ratio=1.0000`), moveJ
 `real_t` advances ≈1:1 with sim time, and `home_duration` tracks sim seconds
 (wall ≈ sim / real-time-factor). Verify with `ros2 topic hz /clock` ≈ physics
@@ -295,7 +316,8 @@ robots must follow the same `ROS_Clock` pattern — never bind `/clock` to
 - [ ] robot = unitree_g1d / … OR empty + Robot=fiveages_w2|fiveages_w2r (name == package stem)
 - [ ] enableArmsTargetManager; type empty → EE on arms (W2/TRON2) or EE_Left|Right on robot root (G1/Star1) → 运控 key (PascalCase→lower except CR5 AG2F*); never Body_* EE
 - [ ] Physics=physx pinned; ROS=fiveages; PhysX-only PhysicsScene; /clock if useSimTime
-- [ ] `ROS=fiveages` clock node `resetOnStop=1` (sim time restarts on Stop)
+- [ ] `ROS=fiveages`: every time-stamping `ReadSimTime` has `resetOnStop=1` (`ROS_Clock` and chassis odom/steer). Chassis copy lives on the **mount**, not only in `fiveages.usda`
+- [ ] Dynamic TF is `world → odom → <baseFrame>`. `<baseFrame>` is `model_information.baseFrame` in the loaded info (`chassisFrameId` + `TFOdom2Robot`). Not a static edge. S1/W2: `base_footprint`; do not assume that name
 - [ ] `/clock` comes from the on-demand `ROS_Clock` graph (`OnPhysicsStep` → `PublishClock`), **not** `ROS_Control/OnPlaybackTick` (see §4.1)
 - [ ] W2 Xhand/Dex EE: mount deletes nested ArtRoot schemas (not only `active=false`)
 - [ ] W2: Linkhou child ROS=enable for DiffDrive; no body JointState↔ArticulationController bridge
@@ -313,9 +335,9 @@ Same string on **all** of: `ROS2ControlLaunch.inputs:namespace`, DiffDrive/odom 
 |------|--------|
 | Business topics | Relative only — never leading `/`. Robot-level: `fsm_command`/`cmd_vel`/`robot_description`. Controller-private: keep name → `controller_name + "/waist_*"` / `"/target_command"` (→ `/<ns>/<ctrl>/…`) |
 | Global OK | `/clock`, `/parameter_events`, `/diagnostics`; VR headset `/teleop/*` may stay global |
-| TF | Per-robot `/<ns>/tf` (+ static). Do **not** merge fleets onto one `/tf`. Frame names may stay `base_link`. Isaac publishes `world → odom → base_footprint` only. `robot_state_publisher` (spawned with the latched xacro) publishes `base_footprint → base_link` and the arm/eef tree, including fixed frames such as `right_eef` |
+| TF | Per-robot `/<ns>/tf` (+ static). Do **not** merge fleets onto one `/tf`. Isaac's dynamic chain is `world → odom → <baseFrame>`, where `<baseFrame>` is `model_information.baseFrame` in the info file the controller loads (S1/W2 `base_footprint`, some arms `base_link`). `robot_state_publisher` publishes the rest of the link tree |
 | `world→odom` | **Play-first latch** of chassis world pose (`LatchWorld2Odom`). Spawn G1D at **z=0**. Not every-frame current base. **Must re-latch on Stop→Play** via simTime rewind / frame drop / (`odom≈0` + hub jumped >10cm); settle ~5 ticks. ScriptNode `setup()` does not re-run — without this, TF sticks after moving ArtRoot while Stopped. Reload ROS payload after editing |
-| `odom→*` | `IsaacComputeOdometry` **relative** displacement from Play (`/odom` + `odom→base_footprint`) |
+| `odom→*` | `IsaacComputeOdometry` **relative** displacement from Play. Child frame name = info `baseFrame`, not the measured prim's USD name |
 | WBC `tf_topic` | Must be relative `tf` (→ `/<ns>/tf`), **not** absolute `/tf`. Otherwise activate probe misses Isaac TF and disables unlocked-base planning |
 | Chassis topics | Payload `topicName` = relative `cmd_vel` / `odom` (+ `nodeNamespace`) |
 | ATM | Node `arms_target_manager_<ns>` under `/<ns>`; spawn also remaps `/tf:=tf` and `/tf_static:=tf_static` (TransformListener ignores `__ns` for absolute `/tf`) |
@@ -400,6 +422,6 @@ Rules that bite:
 - Pass **only** arguments the launch file declares (`navigation_isaac_gt.launch.py` rejects unknown `k:=v`). Extra args go through `inputs:extraArgs`, space separated.
 - `map->world` is a fixed identity TF in that launch: the occupancy map must be drawn in USD world coordinates. Otherwise add your own offset TF and set `publish_map_world_tf=0`.
 - Nav2 needs `/clock`; `ROS=fiveages` already publishes it (`PublishClock` in `ROS_Control`). Keep `use_sim_time=1`.
-- `ROS=fiveages` also pushes chassis `ROS=enable`, which owns `cmd_vel` / `/odom` / `world→odom→base_footprint`; do not start a second odom source.
+- `ROS=fiveages` also pushes chassis `ROS=enable`, which owns `cmd_vel` / `/odom` / `world→odom→<baseFrame>` (`<baseFrame>` from the loaded info); do not start a second odom source.
 - `robot` empty → node reads the `Robot` variant from `targetPrim` ancestors (`robot` legacy alias → `fiveages_w2`).
 
