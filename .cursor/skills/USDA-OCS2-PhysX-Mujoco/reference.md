@@ -89,10 +89,12 @@ On close, if `|effort| > force_threshold` (yaml often `0.5`, `force_feedback_rat
 
 PhysX `IsaacReadJointState` efforts are projected joint forces; with stiff PD they often sit near **`maxForce`** whenever tracking error is large.
 
-**PhysX-only fix for OCS2 free-space close** (keep mimic `gearing=-1` + stiff kp/kd from `left_physic.usd`):
+**PhysX-only fix for OCS2 free-space close** (keep PhysX-layer mimic `gearing` + moderate kp/kd):
 
-1. Set drive `maxForce` **below** `force_threshold` (e.g. `0.4` when threshold is `0.5`).
-2. Optionally widen follower limits to `[-0.044, 0.044]` so `gearing=-1` at open (`q_leader=0.044` → `q_follower=-0.044`) is not pinned on `-0.0088` (limit fight → effort spike).
+1. Set drive `maxForce` **below** `force_threshold` (Galbot Charlie/One yaml `1.5`; ARX often `0.5`). PhysX PD effort sits near `maxForce` while tracking — if `maxForce > threshold`, AdaptiveGripper never finishes close and may chatter.
+2. Widen mimic **follower** limits to cover `gearing * leader_range`. Galbot gripper leader `[0, ~97.6]°` needs followers ≈ `[-120, 120]°`. Stock `[-19.5, 117]` / `[-117, 19.5]` clamps open stroke → mimic fight → wrist 6/7 twist.
+
+Galbot_Gripper PhysX baseline: leader `K=10 D=1 F=1.0`; follower limits `±120°`.
 
 Newton often reports near-zero free-motion effort for MJC position actuators, so the same controller works without lowering MuJoCo force ranges — **do not** change `mujoco.usda` for this class of PhysX-only close bug.
 

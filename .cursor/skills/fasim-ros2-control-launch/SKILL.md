@@ -42,18 +42,32 @@ the **node + synth + ATM** playbook from G1/G1D bring-up.
 
 ### EE variant placement (discovery)
 
-`_resolve_ee_launch_types` walks ArtRoot **ancestors** plus
-`{robot_root}/{Left_Arm|Arm_Left}` / `{Right_Arm|Arm_Right}` `EE` — same
-paths W2 already uses; no Body_* special-case in the node.
+`_resolve_ee_launch_types` (when `inputs:type` is **empty**) reads:
+
+1. `EE` / `EE_Left` / `EE_Right` on ArtRoot and **ancestors** (G1D / CR5)
+2. `EE` on `{robot_root}/{Left_Arm|Arm_Left}` / `{Right_Arm|Arm_Right}` (W2)
+3. Nested descendants that define those variant sets (Galbot One `…/Arms`)
+
+Non-empty `inputs:type` **wins and ignores USD** — do not sticky `type=hitbot`
+on robots with swappable EE (blocks `galbot_gripper` conduction). Match W2:
+`inputs:type=""`.
 
 | Machine class | Put EE where | Variant | Example |
 |---------------|--------------|---------|---------|
 | Dual-arm / swappable arms | Each arm as robot-root child | `EE` | W2 `Left_Arm.EE=Xhand1`; TRON2 `Arm_Left.EE=tron2_gripper` |
-| Fixed-morphology humanoid | Robot root | `EE_Left` / `EE_Right` | G1, G1D, Star1 |
+| Fixed-morphology humanoid | Robot root | `EE_Left` / `EE_Right` | G1D, Star1 |
+| Nested dual arms | Body `Arms` child | `EE_Left` / `EE_Right` | Galbot One Charlie/One Arms |
 
-Do **not** put EE on `Body_Upper` (or other Body containers) — ancestor walk
-never sees ArtRoot siblings. Name EE after the **effector** (`tron2_gripper`,
-`RG75`), not the platform SKU (`dach`).
+Do **not** put EE on `Body_Upper` as the *only* place if ArtRoot is elsewhere
+and type is sticky — prefer empty type + discoverable host. Name EE after the
+**effector** (`tron2_gripper`, `RG75`, `hitbot`), not the platform SKU (`dach`).
+
+**EE variant option ↔ ros2 `type` (no generic 保底):** option names on
+`EE` / `EE_Left` / `EE_Right` must be the same strings as description
+`type` / `left_type` / `right_type` (`hitbot`, `galbot_gripper`, `dex1`, …).
+**Forbidden:** a catch-all `"gripper"` option that stands in for whichever
+hardware is default — that desyncs USD from xacro/emit (`inputs:type`) and
+hides multi-EE choices. See `USDA-OCS2-PhysX-Mujoco` §3.2b.
 
 ### W2 / W2R: `Robot` variant == description stem
 
@@ -314,7 +328,7 @@ robots must follow the same `ROS_Clock` pattern — never bind `/clock` to
 - [ ] targetPrim = ArtRoot prim (G1D: /World/G1D; W2: /World/FiveAges_W2/base_link)
 - [ ] mode = full_body | split_body | demo
 - [ ] robot = unitree_g1d / … OR empty + Robot=fiveages_w2|fiveages_w2r (name == package stem)
-- [ ] enableArmsTargetManager; type empty → EE on arms (W2/TRON2) or EE_Left|Right on robot root (G1/Star1) → 运控 key (PascalCase→lower except CR5 AG2F*); never Body_* EE
+- [ ] enableArmsTargetManager; **type empty** → EE on arms (W2/TRON2), EE_Left|Right on robot root (G1D/Star1), or nested Arms (Galbot One) → 运控 key; never sticky `type=hitbot` when EE is swappable
 - [ ] Physics=physx pinned; ROS=fiveages; PhysX-only PhysicsScene; /clock if useSimTime
 - [ ] `ROS=fiveages`: every time-stamping `ReadSimTime` has `resetOnStop=1` (`ROS_Clock` and chassis odom/steer). Chassis copy lives on the **mount**, not only in `fiveages.usda`
 - [ ] Dynamic TF is `world → odom → <baseFrame>`. `<baseFrame>` is `model_information.baseFrame` in the loaded info (`chassisFrameId` + `TFOdom2Robot`). Not a static edge. S1/W2: `base_footprint`; do not assume that name
