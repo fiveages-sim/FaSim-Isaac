@@ -282,8 +282,22 @@ def run_motion(
 
     print("[motion] 前台运行，Ctrl+C 可中断（不会影响 Isaac）\n" + "=" * 60)
     proc = None
+    fh = None
     try:
-        proc = subprocess.Popen(cmd)
+        if log_path:
+            log = Path(log_path).expanduser()
+            log.parent.mkdir(parents=True, exist_ok=True)
+            fh = log.open("a", encoding="utf-8")
+            env = dict(os.environ, PYTHONUNBUFFERED="1")
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, bufsize=1, env=env)
+            print(f"[motion] 本轮日志: {log}")
+            for line in proc.stdout:
+                fh.write(line)
+                fh.flush()
+                print(line, end="", flush=True)
+        else:
+            proc = subprocess.Popen(cmd)
         return proc.wait()
     except KeyboardInterrupt:
         print("\n[motion] 用户中断")
@@ -293,6 +307,9 @@ def run_motion(
         except Exception:  # noqa: BLE001
             pass
         return 130
+    finally:
+        if fh is not None:
+            fh.close()
 
 
 def _wrap_shell(info: dict, args: list[str]) -> list[str]:

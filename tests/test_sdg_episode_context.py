@@ -15,6 +15,31 @@ from fasim.replicator.sdg.fk import resolve_urdf_from_config
 from fasim.replicator.sdg.config_io import planning_paths
 
 
+def test_fk_diagnostic_uses_moving_base_for_final_verdict(tmp_path):
+    from fasim.replicator.sdg.fk import TcpFK, analyze_episode, rpy_to_matrix
+    urdf = tmp_path / 'model.urdf'
+    urdf.write_text('''<robot name="moving_base">
+      <link name="base_link"/><link name="tip"/>
+      <joint name="slide" type="prismatic"><parent link="base_link"/>
+        <child link="tip"/><origin xyz="0.4 0 0"/><axis xyz="1 0 0"/>
+      </joint></robot>''')
+    fk = TcpFK(urdf, ee_frames={'left': 'tip'})
+    q = np.zeros((3, 1))
+    track = (np.array([[0., 0., 0.], [.02, 0., 0.], [.04, 0., 0.]]),
+             np.array([rpy_to_matrix(0., angle, 0.) for angle in [0., .04, .08]]))
+    pos, quat = fk.tcp_poses_with_base(q, ['slide'], track)['left']
+    fk.base_t, fk.base_R = track[0][0], track[1][0]
+    assert not fk.validate_against({'left': pos}, {}, q, ['slide'])['ok']
+    assert fk.validate_against({'left': pos}, {}, q, ['slide'], base_track=track)['ok']
+    assert not fk.validate_against({'left': pos + .01}, {}, q, ['slide'], base_track=track)['ok']
+    ep = tmp_path / 'episode.npz'
+    np.savez(ep, joint_names=['slide'], joint_pos=q, t=[0., .05, .10],
+             left_pos=pos, left_quat=quat)
+    result = analyze_episode(ep, urdf_path=urdf, ee_frames={'left': 'tip'})
+    assert result['validate']['ok']
+    assert result['validate']['per_side']['left']['max_mm'] == 0.
+
+
 def test_moved_batch_paths_and_pinned_model(tmp_path):
     batch = tmp_path / 'batch'
     raw = batch / 'raw/run_001'

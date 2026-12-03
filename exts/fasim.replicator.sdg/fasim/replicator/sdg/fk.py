@@ -677,9 +677,13 @@ class TcpFK:
         joint_pos: np.ndarray,
         joint_names: list[str],
         max_mm: float = 5.0,
+        *,
+        base_track: tuple[np.ndarray, np.ndarray] | None = None,
     ) -> dict[str, Any]:
         """核对录制的末端位姿是否真是动态值（采集链路体检）。"""
-        fk = self.tcp_poses(joint_pos, joint_names, to_world=True)
+        fk = (self.tcp_poses_with_base(joint_pos, joint_names, base_track)
+              if base_track is not None
+              else self.tcp_poses(joint_pos, joint_names, to_world=True))
         per: dict[str, Any] = {}
         ok = True
         reasons: list[str] = []
@@ -830,7 +834,7 @@ def analyze_episode(path: str | Path, urdf_path: str | Path | None = None, *,
             "z_max": round(float(np.nanmax(p[:, 2])), 4),
         }
     if rec:
-        out["validate"] = fk.validate_against(rec, recq, q, names)
+        out["validate"] = fk.validate_against(rec, recq, q, names, base_track=base_track)
     return out
 
 
@@ -844,8 +848,8 @@ def compute_cmd_poses(
     EE 回放（发 /left_target 给 OCS2）必须发指令目标，不能发实测位姿 ——
     否则运控把指令执行一次再产生误差 e，末端落在 目标−2e，手稳定偏下。
 
-    指令位姿只存在于运控 MPC 内部，Isaac 侧只有 ``joint_pos_cmd``，所以用
-    FK 反算。与运控的 ``eeFrame`` 同源（同一份 planning URDF），等价。
+    使用与运控匹配的 planning URDF / eeFrame 对关节命令做 FK。
+    结果是关节目标对应的几何末端标签，不等于恢复 MPC 优化前的笛卡尔参考。
 
     Raises:
         ValueError: episode 没有 ``joint_pos_cmd``。

@@ -169,6 +169,8 @@ capture_presets:
 
 # Motion tasks belong to the USD project; paths are FaSim repository-relative.
 motion:
+  # 失败时可能仍夹着物体；自由站立机器人不直接从孔口 HOME，也不连跑下一轮。
+  failure_recovery: stop
   workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1
   robot: unitree_g1
   task: pick_tube_full

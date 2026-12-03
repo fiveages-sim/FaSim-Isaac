@@ -253,7 +253,7 @@ def start_capture(robot_key: str, task_key: str, out_dir: str, every: int = 10,
 
 
 def run_orchestration(robot_key: str, task_key: str, scene: str = "default",
-                      motion_launch_mod=None) -> int:
+                      motion_launch_mod=None, log_path: str = "") -> int:
     """跑一遍编排（子进程，阻塞到结束）。返回退出码。"""
     if motion_launch_mod is None:
         from fasim.replicator.sdg import motion_launch as motion_launch_mod
@@ -264,6 +264,7 @@ def run_orchestration(robot_key: str, task_key: str, scene: str = "default",
         task_key=task_key,
         scene=scene,
         background=False,
+        log_path=log_path,
     )
 
 
@@ -718,6 +719,9 @@ def run_round(
     # ---- 0. 任务上下文 ----
     try:
         ctx = _resolve_task_ctx(robot_key, task_key)
+        recovery = str((getattr(ctx.get("cfg"), "motion", {}) or {}).get("failure_recovery", "home"))
+        if recovery not in ("home", "stop"):
+            raise ValueError("motion.failure_recovery must be home or stop")
     except Exception as exc:  # noqa: BLE001
         _log(f"ERROR 读任务配置失败: {exc}")
         summary["failed_at"] = "load_config"
@@ -759,15 +763,14 @@ def run_round(
 
     # ---- 4. 跑编排 ----
     _log("[4/5] 跑编排")
-    rc = run_orchestration(robot_key, task_key, scene=scene)
+    summary["motion_log"] = str(Path(actual_out) / "motion.log")
+    rc = run_orchestration(robot_key, task_key, scene=scene, log_path=summary["motion_log"])
     summary["motion_rc"] = rc
     if rc != 0:
         _log(f"   WARN 编排退出码 {rc}（可能超时/中断，但仍会收尾保存数据）")
-    # **不要用 rc 判断编排是否成功**：motion-generation 的 runner.py 是
-    #   except Exception as err: print(f"[ERROR] Task queue failed: {err}")
-    # 把异常吞掉后正常返回，所以任务队列失败时进程退出码仍是 0
-    # （实测 run_011：日志有 [ERROR] Task queue failed，但 motion_rc=0）。
-    # 真正的判据是采集端的完成检测（stop_reason），见下面的 5b。
+    # Exit code describes orchestration execution, not physical task success.
+    # Older composer versions also swallowed task exceptions, so retain the
+    # capture-side completion detector as the task-success criterion.
 
     # ---- 5. 结束采集 ----
     _log("[5/5] 结束采集")
@@ -803,7 +806,11 @@ def run_round(
     #   - rc==130 是用户 Ctrl+C —— 用户要停，不要再去动机器人
     #   - 必须在 stop_capture() 之后，否则这 6s 的 HOME 插值会被录进本轮数据
     need_recovery = (not task_ok) and rc != 130
-    if need_recovery:
+    if need_recovery and recovery == "stop":
+        summary["requires_scene_reset"] = True
+        _log("   本任务 failure_recovery=stop：保存本轮后停止批次，不自动 HOME。"
+             "请检查夹持物和机器人状态，恢复场景初态后再继续。")
+    elif need_recovery:
         if summary["frames"] <= 0:
             _log("   本轮没采到帧，跳过归位（多半是采集没起来，先查 Isaac）")
         else:
@@ -920,7 +927,7 @@ def run_batch(
                 prune_keep=(-1 if batch_export else prune_keep),
                 robot_type=robot_key,
             )
-            if r.get("ok"):
+            if r.get("ok") or r.get("requires_scene_reset"):
                 break
 
         r["attempts"] = attempt + 1
@@ -930,6 +937,9 @@ def run_batch(
             tag = f"任务失败(stop_reason={r.get('task_done') or '?'})"
         _log(f"第 {i + 1} 轮结束: {tag}，用时 {r.get('elapsed_sec', 0)}s"
              + (f"（重试 {attempt} 次）" if attempt else ""))
+        if r.get("requires_scene_reset"):
+            _log("批次已停止：当前任务需要人工恢复场景，未启动下一轮。")
+            break
         if not r.get("ok") and stop_on_fail:
             _log("重试用尽仍失败，按 stop_on_fail 中止后续轮次")
             break

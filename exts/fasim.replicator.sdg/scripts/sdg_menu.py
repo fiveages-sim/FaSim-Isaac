@@ -846,12 +846,19 @@ def menu_auto(robot: str, task: str, state: dict) -> None:
         import datetime
         log = batch / ('collection_' + datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '.json')
         log.write_text(json.dumps(dict(rounds=rounds, head=head, tail=tail, results=results), ensure_ascii=False, indent=2, default=str))
-    ok_n = sum(1 for r in results if r.get("ok"))
     print()
-    if ok_n == len(results):
-        print(f"{GREEN}  ✅ {ok_n} 轮全部成功{NC}")
-    else:
-        print(f"{_c(f'  {ok_n}/{len(results)} 轮成功', YELLOW)}")
+    for line in collection_summary_lines(results):
+        print("  " + line)
+
+
+def collection_summary_lines(results: list[dict]) -> list[str]:
+    total = len(results)
+    captured = sum(bool(r.get("ok")) for r in results)
+    succeeded = sum(r.get("task_success") is True for r in results)
+    failed = sum(r.get("task_success") is False for r in results)
+    unknown = total - succeeded - failed
+    return [f"采集/保存完成：{captured}/{total} 轮",
+            f"任务判定：成功 {succeeded} 轮，失败 {failed} 轮，未判定 {unknown} 轮"]
 
 
 def menu_motion(robot: str, task: str, state: dict) -> None:
