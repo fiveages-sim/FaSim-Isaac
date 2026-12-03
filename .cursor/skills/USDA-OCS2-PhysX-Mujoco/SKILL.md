@@ -150,6 +150,21 @@ prepend variantSets = ["Physics", "Wheel", "AC_One_Base", "Arm_Left", "Arm_Right
 
 **Physics before Side** on grippers/arms so `Physics=mujoco` can strip Side’s `PhysicsDriveAPI`.
 
+### 3.2b EE option names = ros2 `type` keys (no generic 保底)
+
+ros2_ws end-effector `type` / `left_type` / `right_type` (e.g. Galbot One/Charlie:
+`hitbot` | `galbot_gripper` | `suction_cup` | `none`) are the source of truth.
+
+| Allowed | Forbidden |
+|---------|-----------|
+| EE variant options named exactly like those keys: `hitbot`, `galbot_gripper`, … | Generic catch-all option `"gripper"` (or similar) that “covers” whatever default EE is mounted |
+| Payload file names match the option: `hitbot.usda`, `galbot_gripper.usda` | One vague `gripper.usda` reused for different hardware families |
+| `ROS` / emit `inputs:type` (and per-arm types) use the **same** strings | USD says `gripper` while launch/xacro says `hitbot` → silent mismatch |
+
+**Banned mechanism:** naming the EE variant `gripper` as a 保底 alias so the asset “works” without committing to the ros2 type string. That hid Hitbot vs Galbot gripper and broke parity with `robot.xacro` / `gripper.xacro` / `ee_interfaces.xacro`. Galbot One Charlie/One arms were corrected to `hitbot` + `galbot_gripper` + `none`.
+
+G1 `Arms_Default` still uses legacy `"gripper"` for Galbot gripper only — do **not** copy that pattern onto robots that expose multiple EE types in ros2.
+
 ### 3.3 Rename variant options safely
 
 If you rename option `"base"` → `"omnia_150"` / `"AC_One_Base"`:
@@ -254,7 +269,7 @@ Play checklist:
 - [ ] VariantSwitcher: Newton↔PhysX flips root + nested components
 - [ ] Env variant selections match renamed options
 - [ ] 4WS: steer tracks before wheels push; `vy`+yaw does not scrub
-- [ ] Optical `Camera` under camera_link looks along +Z (Rx180); no ROS until asked
+- [ ] Optical `Camera` under camera_link looks along +Z (Rx180). URDF rpy quat is row-vector transposed — see reference. `mid360` instance adds `rotateX:unitsResolve=90`
 - [ ] Nested dexhand: parent self-col ON + NonDexHand + EE excludes (Piper Revo / Split Aloha)
 
 ---

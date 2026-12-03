@@ -38,7 +38,6 @@ class OgnSwerveController:
         memory = db.per_instance_state
         pos_cmd, vel_cmd, steer_joints, wheel_joints = compute_swerve(
             memory,
-            profile=str(db.inputs.profile),
             vx=db.inputs.Desired_Linear_Velocity_X,
             vy=db.inputs.Desired_Linear_Velocity_Y,
             omega_cmd=db.inputs.Desired_Angular_Velocity,
@@ -47,6 +46,17 @@ class OgnSwerveController:
             flip_vel_scale=db.inputs.flipVelocityScale,
             dt=db.inputs.deltaSeconds,
             msg_count=db.inputs.msgCount,
+            wheel_xy=db.inputs.wheelXY,
+            steer_joints=db.inputs.steerJointNames,
+            wheel_joints=db.inputs.wheelJointNames,
+            steer_slew=db.inputs.steerSlew,
+            hold_steer_on_stop=bool(db.inputs.holdSteerOnStop),
+            command_timeout=db.inputs.commandTimeout,
+            linear_deadband=db.inputs.linearDeadband,
+            angular_deadband=db.inputs.angularDeadband,
+            align_full=db.inputs.alignFull,
+            align_zero=db.inputs.alignZero,
+            flip_hysteresis=db.inputs.flipHysteresis,
         )
         db.outputs.Steer_Position_Command = pos_cmd
         db.outputs.Wheel_Velocity_Command = vel_cmd

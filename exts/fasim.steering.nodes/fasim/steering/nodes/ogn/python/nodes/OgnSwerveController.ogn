@@ -1,7 +1,7 @@
 {
     "fasim.steering.nodes.SwerveController": {
         "version": 1,
-        "description": ["Four-wheel steer command from a planar twist. Linkhou S2 snaps steer to zero on stop. Taku holds steer, limits slew, and drops a stale cmd_vel."],
+        "description": ["Four-wheel steer command from a planar twist. Wheel centers, joint names, slew, and stop behavior are inputs."],
         "language": "python",
         "metadata": {
             "uiName": "舵轮控制节点"
@@ -11,13 +11,32 @@
                 "type": "execution",
                 "description": ["Playback tick."]
             },
-            "profile": {
-                "type": "token",
-                "description": ["Which chassis kinematics and stop behavior to use."],
-                "default": "linkhou_s2_v1",
-                "metadata": {
-                    "allowedTokens": ["linkhou_s2_v1", "taku"]
-                }
+            "wheelXY": {
+                "type": "double[]",
+                "description": ["Wheel centers in the chassis frame, meters, order fl rl rr fr as x,y,x,y,..."]
+            },
+            "steerJointNames": {
+                "type": "token[]",
+                "description": ["Steer joint names in the same order as wheelXY."]
+            },
+            "wheelJointNames": {
+                "type": "token[]",
+                "description": ["Drive joint names in the same order as wheelXY."]
+            },
+            "steerSlew": {
+                "type": "double",
+                "description": ["Max steer rate in rad/s while holding steer. 0 does not limit the rate."],
+                "default": 0.0
+            },
+            "holdSteerOnStop": {
+                "type": "bool",
+                "description": ["Keep the last steer angle when the twist is zero. Off snaps steer back to zero, same as the Linkhou preset."],
+                "default": true
+            },
+            "commandTimeout": {
+                "type": "double",
+                "description": ["Seconds without a new msgCount before the twist is treated as zero. 0 disables the timeout."],
+                "default": 0.0
             },
             "Desired_Linear_Velocity_X": {
                 "type": "double",
@@ -36,8 +55,8 @@
             },
             "linearGain": {
                 "type": "double",
-                "description": ["Scale applied to wheel speed after the inverse kinematics."],
-                "default": 50.0
+                "description": ["Scale applied to wheel speed after the inverse kinematics. Use 1/wheelRadius when the drive expects rad/s."],
+                "default": 1.0
             },
             "angularGain": {
                 "type": "double",
@@ -47,7 +66,32 @@
             "flipVelocityScale": {
                 "type": "double",
                 "description": ["Wheel-speed scale for one frame when the equivalent steer solution flips sign."],
-                "default": 0.35
+                "default": 1.0
+            },
+            "linearDeadband": {
+                "type": "double",
+                "description": ["Planar speed below this, in m/s, is treated as zero while holding steer."],
+                "default": 0.0
+            },
+            "angularDeadband": {
+                "type": "double",
+                "description": ["Yaw rate below this, in rad/s, is treated as zero while holding steer."],
+                "default": 0.0
+            },
+            "alignFull": {
+                "type": "double",
+                "description": ["Steer error in rad at which the wheel is allowed full speed. 0 with alignZero 0 disables the gate."],
+                "default": 0.0
+            },
+            "alignZero": {
+                "type": "double",
+                "description": ["Steer error in rad at which the wheel speed is held at zero until the steer catches up."],
+                "default": 0.0
+            },
+            "flipHysteresis": {
+                "type": "double",
+                "description": ["Extra radians the reversed steer solution must save before the wheel velocity flips sign."],
+                "default": 0.0
             },
             "deltaSeconds": {
                 "type": "double",

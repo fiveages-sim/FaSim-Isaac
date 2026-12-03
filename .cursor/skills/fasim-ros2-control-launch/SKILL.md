@@ -37,11 +37,41 @@ the **node + synth + ATM** playbook from G1/G1D bring-up.
 | Pattern | ArtRoot on | `targetPrim` / CM | Synth joint scope | When |
 |---------|------------|------------------|-------------------|------|
 | **W2** | `/FiveAges_W2/base_link` | same (createArticulationView) | node expands to `/FiveAges_W2` | DOFs under sibling `joints/` + arms; nested Head/Torso/EE ArtRoot must be deleted |
+| **TRON2B_DACH** | `/tron2b_dach/Torso/.../base_link` | same | expands to `/tron2b_dach` | Arms are robot-root children `Arm_Left`/`Arm_Right`; EE on each arm |
 | **G1D composite** | `/G1D` (robot Xform) | `/G1D` | same | Stub hub `/G1D/base_link` is Assembler-only — ArtRoot there → `Pattern did not match` |
+
+### EE variant placement (discovery)
+
+`_resolve_ee_launch_types` (when `inputs:type` is **empty**) reads:
+
+1. `EE` / `EE_Left` / `EE_Right` on ArtRoot and **ancestors** (G1D / CR5)
+2. `EE` on `{robot_root}/{Left_Arm|Arm_Left}` / `{Right_Arm|Arm_Right}` (W2)
+3. Nested descendants that define those variant sets (Galbot One `…/Arms`)
+
+Non-empty `inputs:type` **wins and ignores USD** — do not sticky `type=hitbot`
+on robots with swappable EE (blocks `galbot_gripper` conduction). Match W2:
+`inputs:type=""`.
+
+| Machine class | Put EE where | Variant | Example |
+|---------------|--------------|---------|---------|
+| Dual-arm / swappable arms | Each arm as robot-root child | `EE` | W2 `Left_Arm.EE=Xhand1`; TRON2 `Arm_Left.EE=tron2_gripper` |
+| Fixed-morphology humanoid | Robot root | `EE_Left` / `EE_Right` | G1D, Star1 |
+| Nested dual arms | Body `Arms` child | `EE_Left` / `EE_Right` | Galbot One Charlie/One Arms |
+
+Do **not** put EE on `Body_Upper` as the *only* place if ArtRoot is elsewhere
+and type is sticky — prefer empty type + discoverable host. Name EE after the
+**effector** (`tron2_gripper`, `RG75`, `hitbot`), not the platform SKU (`dach`).
+
+**EE variant option ↔ ros2 `type` (no generic 保底):** option names on
+`EE` / `EE_Left` / `EE_Right` must be the same strings as description
+`type` / `left_type` / `right_type` (`hitbot`, `galbot_gripper`, `dex1`, …).
+**Forbidden:** a catch-all `"gripper"` option that stands in for whichever
+hardware is default — that desyncs USD from xacro/emit (`inputs:type`) and
+hides multi-EE choices. See `USDA-OCS2-PhysX-Mujoco` §3.2b.
 
 ### W2 / W2R: `Robot` variant == description stem
 
-Same USD asset [`FiveAges/Gen2/W2`](../../../robots/humanoid/FiveAges/Gen2/W2/). Product SKU is the
+Same USD asset [`FiveAges/Gen2/W2`](robots/humanoid/FiveAges/Gen2/W2/). Product SKU is the
 `Robot` variant name (Galaxea-style arm pin + emit robot, **no remap table**):
 
 | `Robot=` | Arms pinned | emit `--robot` | Env |
@@ -51,7 +81,7 @@ Same USD asset [`FiveAges/Gen2/W2`](../../../robots/humanoid/FiveAges/Gen2/W2/).
 | `robot` (legacy) | same as w2 | node aliases → `fiveages_w2` | — |
 | `none` | (manual Arm_*) | error if `inputs:robot` empty | — |
 
-`ROS=fiveages` → [`payloads/ROS/fiveages.usda`](../../../robots/humanoid/FiveAges/Gen2/W2/payloads/ROS/fiveages.usda):
+`ROS=fiveages` → [`payloads/ROS/fiveages.usda`](robots/humanoid/FiveAges/Gen2/W2/payloads/ROS/fiveages.usda):
 CM + `/clock`; **no** body JointState topic bridge; pushes `Linkhou_S2` `ROS=enable`
 for chassis cmd_vel/odom. `inputs:robot=""` → node walks ArtRoot ancestors for
 `Robot` (ArtRoot is `base_link`, variant lives on `/FiveAges_W2`).
@@ -261,6 +291,27 @@ Fix = restore that graph's own `ReadSimTime` (`resetOnStop=1`). After any bulk
 edit, grep that every `Graph/<X>/ReadSimTime.outputs` reference still has a
 matching node definition.
 
+**Every** `ReadSimTime` that stamps `/clock`, `/odom`, or TF must set
+`resetOnStop=1` when `ROS=fiveages` is on. Stop→Play restarts `/clock` at 0;
+a chassis node left at `0` keeps the previous stamp and the two clocks diverge.
+Galbot S1: `ROS_Clock` plus `steering_wheel_controller/ReadSimTime` and
+`ROS_Odometry/ReadSimTime`. The chassis **mount** is a stronger opinion than
+`payloads/ROS/fiveages.usda`, so writing `resetOnStop=1` only on the fiveages
+clock does not flip `resetOnStop=0` inside the chassis graph. Author it on the
+mount (`payloads/Chassis/*.usda`), same place as `chassisFrameId`.
+
+WBC `lookupTransform(world, baseFrame)` only ingests **dynamic** `/tf`
+(`setTransform(..., is_static=false)`). `baseFrame` is
+`model_information.baseFrame` in the info file that controller loads
+(`mobile_base_tcp.info` / `task.info` — Galbot S1 and W2 are
+`base_footprint`; TRON2 and many arms are `base_link`). Do not hard-code
+the child frame. `ComputeOdometry.chassisPrim` is the rigid body you measure;
+`PublisherOdometry.chassisFrameId` and `TFOdom2Robot.childFrameId` are that
+info name, which may differ from the prim. A `staticPublisher=1` extra edge
+does not unlock mobile-base planning. S1 published `odom → base_link` while
+the info asked for `base_footprint` → 5s timeout, base locked at the origin.
+RSP still owns the rest of the link tree on `/tf_static`.
+
 **After the fix:** CM `period` is a steady `0.005 s` (`ratio=1.0000`), moveJ
 `real_t` advances ≈1:1 with sim time, and `home_duration` tracks sim seconds
 (wall ≈ sim / real-time-factor). Verify with `ros2 topic hz /clock` ≈ physics
@@ -277,9 +328,10 @@ robots must follow the same `ROS_Clock` pattern — never bind `/clock` to
 - [ ] targetPrim = ArtRoot prim (G1D: /World/G1D; W2: /World/FiveAges_W2/base_link)
 - [ ] mode = full_body | split_body | demo
 - [ ] robot = unitree_g1d / … OR empty + Robot=fiveages_w2|fiveages_w2r (name == package stem)
-- [ ] enableArmsTargetManager; type empty → EE / EE_Left|Right / Left_Arm|Right_Arm EE → 运控 key (PascalCase→lower except CR5 AG2F*)
-- [ ] ROS=fiveages; Physics variant and PhysicsScene match the selected backend/profile (see §1); avoid stale env/mount pins; /clock if useSimTime
-- [ ] `ROS=fiveages` clock node `resetOnStop=1` (sim time restarts on Stop)
+- [ ] enableArmsTargetManager; **type empty** → EE on arms (W2/TRON2), EE_Left|Right on robot root (G1D/Star1), or nested Arms (Galbot One) → 运控 key; never sticky `type=hitbot` when EE is swappable
+- [ ] Physics=physx pinned; ROS=fiveages; PhysX-only PhysicsScene; /clock if useSimTime
+- [ ] `ROS=fiveages`: every time-stamping `ReadSimTime` has `resetOnStop=1` (`ROS_Clock` and chassis odom/steer). Chassis copy lives on the **mount**, not only in `fiveages.usda`
+- [ ] Dynamic TF is `world → odom → <baseFrame>`. `<baseFrame>` is `model_information.baseFrame` in the loaded info (`chassisFrameId` + `TFOdom2Robot`). Not a static edge. S1/W2: `base_footprint`; do not assume that name
 - [ ] `/clock` comes from the on-demand `ROS_Clock` graph (`OnPhysicsStep` → `PublishClock`), **not** `ROS_Control/OnPlaybackTick` (see §4.1)
 - [ ] W2 Xhand/Dex EE: mount deletes nested ArtRoot schemas (not only `active=false`)
 - [ ] W2: Linkhou child ROS=enable for DiffDrive; no body JointState↔ArticulationController bridge
@@ -297,9 +349,9 @@ Same string on **all** of: `ROS2ControlLaunch.inputs:namespace`, DiffDrive/odom 
 |------|--------|
 | Business topics | Relative only — never leading `/`. Robot-level: `fsm_command`/`cmd_vel`/`robot_description`. Controller-private: keep name → `controller_name + "/waist_*"` / `"/target_command"` (→ `/<ns>/<ctrl>/…`) |
 | Global OK | `/clock`, `/parameter_events`, `/diagnostics`; VR headset `/teleop/*` may stay global |
-| TF | Per-robot `/<ns>/tf` (+ static). Do **not** merge fleets onto one `/tf`. Frame names may stay `base_link`. Isaac publishes `world → odom → base_footprint` only. `robot_state_publisher` (spawned with the latched xacro) publishes `base_footprint → base_link` and the arm/eef tree, including fixed frames such as `right_eef` |
+| TF | Per-robot `/<ns>/tf` (+ static). Do **not** merge fleets onto one `/tf`. Isaac's dynamic chain is `world → odom → <baseFrame>`, where `<baseFrame>` is `model_information.baseFrame` in the info file the controller loads (S1/W2 `base_footprint`, some arms `base_link`). `robot_state_publisher` publishes the rest of the link tree |
 | `world→odom` | **Play-first latch** of chassis world pose (`LatchWorld2Odom`). Spawn G1D at **z=0**. Not every-frame current base. **Must re-latch on Stop→Play** via simTime rewind / frame drop / (`odom≈0` + hub jumped >10cm); settle ~5 ticks. ScriptNode `setup()` does not re-run — without this, TF sticks after moving ArtRoot while Stopped. Reload ROS payload after editing |
-| `odom→*` | `IsaacComputeOdometry` **relative** displacement from Play (`/odom` + `odom→base_footprint`) |
+| `odom→*` | `IsaacComputeOdometry` **relative** displacement from Play. Child frame name = info `baseFrame`, not the measured prim's USD name |
 | WBC `tf_topic` | Must be relative `tf` (→ `/<ns>/tf`), **not** absolute `/tf`. Otherwise activate probe misses Isaac TF and disables unlocked-base planning |
 | Chassis topics | Payload `topicName` = relative `cmd_vel` / `odom` (+ `nodeNamespace`) |
 | ATM | Node `arms_target_manager_<ns>` under `/<ns>`; spawn also remaps `/tf:=tf` and `/tf_static:=tf_static` (TransformListener ignores `__ns` for absolute `/tf`) |
@@ -384,6 +436,6 @@ Rules that bite:
 - Pass **only** arguments the launch file declares (`navigation_isaac_gt.launch.py` rejects unknown `k:=v`). Extra args go through `inputs:extraArgs`, space separated.
 - `map->world` is a fixed identity TF in that launch: the occupancy map must be drawn in USD world coordinates. Otherwise add your own offset TF and set `publish_map_world_tf=0`.
 - Nav2 needs `/clock`; `ROS=fiveages` already publishes it (`PublishClock` in `ROS_Control`). Keep `use_sim_time=1`.
-- `ROS=fiveages` also pushes chassis `ROS=enable`, which owns `cmd_vel` / `/odom` / `world→odom→base_footprint`; do not start a second odom source.
+- `ROS=fiveages` also pushes chassis `ROS=enable`, which owns `cmd_vel` / `/odom` / `world→odom→<baseFrame>` (`<baseFrame>` from the loaded info); do not start a second odom source.
 - `robot` empty → node reads the `Robot` variant from `targetPrim` ancestors (`robot` legacy alias → `fiveages_w2`).
 

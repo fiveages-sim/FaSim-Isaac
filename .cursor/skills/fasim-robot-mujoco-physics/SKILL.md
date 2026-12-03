@@ -212,6 +212,8 @@ Same merge rule for **gripper** Side files (mimic + Mjc in one `def`).
 
 Standalone grippers (RG75, AG2F120S, …): own `Physics=mujoco`, Side rename, mimic/Mjc co-authored. If nested Sensor + Side fight, ensure Side opinion can win (variantSet order / sticky strength). No parent Physics overlays onto child grippers.
 
+A one-hand gripper used on both arms (Galbot Ge103): Side=right is a Y mirror, not a root scale. Root stays `(1,1,1)`. Negative root scale leaves collision hulls unmirrored (PhysX drops `det<0`). Bake collision `*_yflip`, put `Sy=-1` only on visual leaves, mirror link/joint/COM with `Sy·R·Sy`, and for axis X/Z multiply `localRot` by `Ry(180)` and swap negated limits. Same rules as dexhand skill reference §K. `robotJoints` in the Side file must be an explicit `rel = [...]`; `delete` + `prepend` still concatenates the default joint names from `Robot/robot.usda`.
+
 ## 6. Cleanup
 
 - Arm `robot.usda`: only arm joints/links; EE from Gripper/EE payload.

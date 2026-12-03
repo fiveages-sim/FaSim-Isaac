@@ -139,6 +139,43 @@ def _resolve_robot_name(prim_path: str, robot_input: str) -> str:
     return name
 
 
+def _iter_nested_ee_variant_hosts(root_path: str) -> list[str]:
+    """Descendants that define EE / EE_Left / EE_Right (skip ``root_path`` itself).
+
+    Galbot One/Charlie keep ``EE_Left``/``EE_Right`` on nested ``…/Arms``, not on
+    ArtRoot. W2 uses direct ``Left_Arm`` children (handled separately).
+    """
+    try:
+        import omni.usd
+        from pxr import Usd
+
+        stage = omni.usd.get_context().get_stage()
+        if stage is None:
+            return []
+        root = stage.GetPrimAtPath(root_path)
+        if not root or not root.IsValid():
+            return []
+        hosts: list[str] = []
+        root_norm = (root_path or "").rstrip("/")
+        for prim in Usd.PrimRange(root):
+            path = str(prim.GetPath()).rstrip("/")
+            if path == root_norm:
+                continue
+            vsets = prim.GetVariantSets()
+            if (
+                vsets.HasVariantSet("EE_Left")
+                or vsets.HasVariantSet("EE_Right")
+                or vsets.HasVariantSet("EE")
+            ):
+                hosts.append(path)
+        return hosts
+    except Exception as exc:
+        carb.log_warn(
+            f"ROS2ControlLaunch: nested EE host scan failed under {root_path!r}: {exc}"
+        )
+        return []
+
+
 def _resolve_ee_launch_types(
     prim_path: str, type_input: str, enable_gripper_input: bool
 ) -> tuple[str, str, str, bool]:
@@ -147,6 +184,10 @@ def _resolve_ee_launch_types(
     Sources (first hit wins per side), then ``_ee_type_key``:
     - ``EE`` / ``EE_Left`` / ``EE_Right`` on ArtRoot and ancestors (G1 / CR5)
     - ``EE`` on ``Left_Arm`` / ``Right_Arm`` (W2 / dual-arm composites)
+    - ``EE`` / ``EE_Left`` / ``EE_Right`` on nested hosts (Galbot One ``…/Arms``)
+
+    Non-empty ``inputs:type`` wins and skips USD (legacy sticky). Prefer empty
+    type so USD EE variants conduct like W2.
 
     Returns (type, left_type, right_type, enable_gripper).
     """
@@ -184,10 +225,25 @@ def _resolve_ee_launch_types(
             if right:
                 break
 
+    # Galbot One / similar: EE_Left|EE_Right on nested Arms under the body.
+    if not ee or not left or not right:
+        for root in roots:
+            for host in _iter_nested_ee_variant_hosts(root):
+                if not ee:
+                    ee = _ee_type_key(_read_variant_selection(host, "EE"))
+                if not left:
+                    left = _ee_type_key(_read_variant_selection(host, "EE_Left"))
+                if not right:
+                    right = _ee_type_key(_read_variant_selection(host, "EE_Right"))
+            if left and right:
+                break
+            if ee and not left and not right:
+                break
+
     if type_input:
         carb.log_info(
             f"ROS2ControlLaunch: type={type_input!r} enableGripper={bool(enable_gripper_input)} "
-            f"(EE={ee!r}, left={left!r}, right={right!r})"
+            f"(EE={ee!r}, left={left!r}, right={right!r}; USD ignored while type set)"
         )
         return type_input, "", "", bool(enable_gripper_input)
 

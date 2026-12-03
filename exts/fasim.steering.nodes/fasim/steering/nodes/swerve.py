@@ -1,4 +1,7 @@
-"""4-wheel steer inverse kinematics used by the Linkhou S2 and Taku chassis graphs.
+"""4-wheel steer inverse kinematics.
+
+Wheel centers, joint names, slew, and stop behavior all come from the node
+inputs. Nothing in this module is a chassis preset.
 
 State stays on the instance. A ScriptNode kept the same values in module globals,
 which is what made Isaac disable every OmniGraph until the user opted in.
@@ -8,61 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-PROFILE_LINKHOU_S2_V1 = "linkhou_s2_v1"
-PROFILE_TAKU = "taku"
-
 _SPEED_EPS = 1e-6
-
-_LINKHOU_WHEELS = np.array(
-    [
-        [0.23072, 0.21738],
-        [-0.22928, 0.21738],
-        [-0.23072, -0.21738],
-        [0.22928, -0.21738],
-    ]
-)
-_LINKHOU_STEER_JOINTS = (
-    "fl_steer_joint",
-    "rl_steer_joint",
-    "rr_steer_joint",
-    "fr_steer_joint",
-)
-_LINKHOU_WHEEL_JOINTS = (
-    "fl_wheel_joint",
-    "rl_wheel_joint",
-    "rr_wheel_joint",
-    "fr_wheel_joint",
-)
-
-_TAKU_WHEELS = np.array(
-    [
-        [0.2745, 0.2045],
-        [-0.2745, 0.2045],
-        [-0.2745, -0.2045],
-        [0.2745, -0.2045],
-    ]
-)
-_TAKU_STEER_JOINTS = (
-    "agv_left_front_steering_joint",
-    "agv_left_back_steering_joint",
-    "agv_right_back_steering_joint",
-    "agv_right_front_steering_joint",
-)
-_TAKU_WHEEL_JOINTS = (
-    "agv_left_front_rotate_joint",
-    "agv_left_back_rotate_joint",
-    "agv_right_back_rotate_joint",
-    "agv_right_front_rotate_joint",
-)
-
-_TAKU_WHEEL_RADIUS = 0.0625
-_TAKU_CMD_LIN_DEADBAND = 0.02
-_TAKU_CMD_ANG_DEADBAND = 0.05
-_TAKU_CMD_TIMEOUT_S = 0.25
-_TAKU_STEER_SLEW_RAD_S = np.deg2rad(180.0)
-_TAKU_ALIGN_FULL_RAD = np.deg2rad(8.0)
-_TAKU_ALIGN_ZERO_RAD = np.deg2rad(35.0)
-_TAKU_FLIP_HYST_RAD = np.deg2rad(20.0)
 
 
 def _wrap_to_pi(angle):
@@ -85,13 +34,15 @@ def _pick_steer_and_wheel_speed(raw_angle, speed, ref_angle, flip_hysteresis=0.0
     return a, va
 
 
-def _align_scale(err):
-    amount = abs(err)
-    if amount <= _TAKU_ALIGN_FULL_RAD:
+def _align_scale(err, full, zero):
+    if zero <= full:
         return 1.0
-    if amount >= _TAKU_ALIGN_ZERO_RAD:
+    amount = abs(err)
+    if amount <= full:
+        return 1.0
+    if amount >= zero:
         return 0.0
-    return (_TAKU_ALIGN_ZERO_RAD - amount) / (_TAKU_ALIGN_ZERO_RAD - _TAKU_ALIGN_FULL_RAD)
+    return (zero - amount) / (zero - full)
 
 
 class SwerveMemory:
@@ -110,9 +61,23 @@ class SwerveMemory:
         self.held_omega = 0.0
 
 
+def _custom_geometry(wheel_xy, steer_joints, wheel_joints):
+    xy = np.asarray([] if wheel_xy is None else wheel_xy, dtype=float).reshape(-1)
+    steer = tuple("" if name is None else str(name) for name in (steer_joints or []))
+    wheels = tuple("" if name is None else str(name) for name in (wheel_joints or []))
+    steer = tuple(name for name in steer if name)
+    wheels = tuple(name for name in wheels if name)
+    if xy.size != 8 or len(steer) != 4 or len(wheels) != 4:
+        raise ValueError(
+            "swerve geometry needs wheelXY (8 numbers, x y for fl rl rr fr), "
+            f"4 steer joint names and 4 wheel joint names; got {xy.size} numbers, "
+            f"{len(steer)} steer names, {len(wheels)} wheel names"
+        )
+    return xy.reshape(4, 2), steer, wheels
+
+
 def compute_swerve(
     memory: SwerveMemory,
-    profile: str,
     vx: float,
     vy: float,
     omega_cmd: float,
@@ -121,22 +86,34 @@ def compute_swerve(
     flip_vel_scale: float,
     dt: float = 0.0,
     msg_count: int = 0,
+    wheel_xy=None,
+    steer_joints=None,
+    wheel_joints=None,
+    steer_slew: float = 0.0,
+    hold_steer_on_stop: bool = True,
+    command_timeout: float = 0.0,
+    linear_deadband: float = 0.0,
+    angular_deadband: float = 0.0,
+    align_full: float = 0.0,
+    align_zero: float = 0.0,
+    flip_hysteresis: float = 0.0,
 ):
     """Return steer positions, wheel velocities, steer joint names, wheel joint names."""
-    if profile == PROFILE_LINKHOU_S2_V1:
-        pos_cmd, vel_cmd = _compute_linkhou(
-            memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_vel_scale
+    wheels, steer_names, wheel_names = _custom_geometry(wheel_xy, steer_joints, wheel_joints)
+    if hold_steer_on_stop:
+        pos_cmd, vel_cmd = _compute_hold_steer(
+            memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_vel_scale, dt, msg_count,
+            wheels, steer_slew, command_timeout, linear_deadband, angular_deadband,
+            align_full, align_zero, flip_hysteresis,
         )
-        return pos_cmd, vel_cmd, _LINKHOU_STEER_JOINTS, _LINKHOU_WHEEL_JOINTS
-    if profile == PROFILE_TAKU:
-        pos_cmd, vel_cmd = _compute_taku(
-            memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_vel_scale, dt, msg_count
+    else:
+        pos_cmd, vel_cmd = _compute_snap_steer(
+            memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_vel_scale, wheels
         )
-        return pos_cmd, vel_cmd, _TAKU_STEER_JOINTS, _TAKU_WHEEL_JOINTS
-    raise ValueError(f"unknown swerve profile {profile}")
+    return pos_cmd, vel_cmd, steer_names, wheel_names
 
 
-def _compute_linkhou(memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_vel_scale):
+def _compute_snap_steer(memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_vel_scale, wheels):
     flip_vel_scale = max(0.0, min(1.0, float(flip_vel_scale)))
     pos_cmd = np.zeros(4)
     vel_cmd = np.zeros(4)
@@ -145,7 +122,7 @@ def _compute_linkhou(memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_
     vy = float(vy)
 
     for i in range(4):
-        x_i, y_i = _LINKHOU_WHEELS[i]
+        x_i, y_i = wheels[i]
         vx_total = vx + (-omega * y_i)
         vy_total = vy + (omega * x_i)
         angle = np.arctan2(vy_total, vx_total)
@@ -179,7 +156,11 @@ def _compute_linkhou(memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_
     return pos_cmd, vel_cmd
 
 
-def _compute_taku(memory, vx_in, vy_in, omega_in, linear_gain, angular_gain, flip_vel_scale, dt, msg_count):
+def _compute_hold_steer(
+    memory, vx_in, vy_in, omega_in, linear_gain, angular_gain, flip_vel_scale, dt, msg_count,
+    wheels, slew_rad_s, command_timeout, linear_deadband, angular_deadband,
+    align_full, align_zero, flip_hysteresis,
+):
     flip_vel_scale = max(0.0, min(1.0, float(flip_vel_scale)))
     dt = float(dt or 0.0)
     if dt <= 1e-6 or dt > 0.1:
@@ -198,7 +179,8 @@ def _compute_taku(memory, vx_in, vy_in, omega_in, linear_gain, angular_gain, fli
     else:
         memory.since_msg += dt
 
-    if memory.last_msg_count < 0 or memory.since_msg > _TAKU_CMD_TIMEOUT_S:
+    timeout = float(command_timeout)
+    if timeout > 0.0 and (memory.last_msg_count < 0 or memory.since_msg > timeout):
         vx = 0.0
         vy = 0.0
         omega_cmd = 0.0
@@ -207,7 +189,7 @@ def _compute_taku(memory, vx_in, vy_in, omega_in, linear_gain, angular_gain, fli
         vy = memory.held_vy
         omega_cmd = memory.held_omega
 
-    if np.linalg.norm([vx, vy]) < _TAKU_CMD_LIN_DEADBAND and abs(omega_cmd) < _TAKU_CMD_ANG_DEADBAND:
+    if np.linalg.norm([vx, vy]) < float(linear_deadband) and abs(omega_cmd) < float(angular_deadband):
         vx = 0.0
         vy = 0.0
         omega_cmd = 0.0
@@ -218,7 +200,7 @@ def _compute_taku(memory, vx_in, vy_in, omega_in, linear_gain, angular_gain, fli
     stopped = abs(vx) < _SPEED_EPS and abs(vy) < _SPEED_EPS and abs(omega_cmd) < _SPEED_EPS
 
     for i in range(4):
-        x_i, y_i = _TAKU_WHEELS[i]
+        x_i, y_i = wheels[i]
         vx_total = vx - omega * y_i
         vy_total = vy + omega * x_i
         angle = np.arctan2(vy_total, vx_total)
@@ -229,7 +211,7 @@ def _compute_taku(memory, vx_in, vy_in, omega_in, linear_gain, angular_gain, fli
         else:
             ref = memory.steer_actual[i] if memory.has_prev_steer else 0.0
             pos_cmd[i], vel_cmd[i] = _pick_steer_and_wheel_speed(
-                angle, speed, ref, flip_hysteresis=_TAKU_FLIP_HYST_RAD
+                angle, speed, ref, flip_hysteresis=float(flip_hysteresis)
             )
             if memory.has_prev_steer:
                 previous = memory.prev_vel_unscaled[i]
@@ -243,12 +225,15 @@ def _compute_taku(memory, vx_in, vy_in, omega_in, linear_gain, angular_gain, fli
                     vel_cmd[i] *= flip_vel_scale
 
     ik_vel = vel_cmd.copy()
-    max_step = _TAKU_STEER_SLEW_RAD_S * dt
+    slew = float(slew_rad_s)
+    max_step = np.pi if slew <= 0.0 else slew * dt
     aligns = np.ones(4)
     for i in range(4):
         err = _angle_diff(pos_cmd[i], memory.steer_actual[i])
         memory.steer_actual[i] = _wrap_to_pi(memory.steer_actual[i] + np.clip(err, -max_step, max_step))
-        aligns[i] = _align_scale(_angle_diff(pos_cmd[i], memory.steer_actual[i]))
+        aligns[i] = _align_scale(
+            _angle_diff(pos_cmd[i], memory.steer_actual[i]), float(align_full), float(align_zero)
+        )
     if stopped:
         vel_cmd[:] = 0.0
     else:
