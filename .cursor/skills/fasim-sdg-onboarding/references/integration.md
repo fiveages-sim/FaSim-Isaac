@@ -1,0 +1,84 @@
+# 从运控接到编排与 SDG
+
+## 资产和 description：验收 A
+
+复用同事已完成的 description/controller，不另造一套接口。测试 env 应包含机器人、任务物体和相机；核对引用资产均可加载、相机 prim 完整、关节映射与 description 一致。
+
+- 根据资产实际能力设置 `Robot`、`Physics`、`ROS`、`EE`、`Camera`、`Sensor` 等 variant。变体名以当前资产为准，Stop 时修改。
+- `ROS=fiveages` 内的 `ROS2ControlLaunch` 必须指向实际 articulation；xacro 支持 `isaac_sim`；控制器 YAML 与 info 的关节、TCP、模型维数一致。
+- 内部节点默认全身模式不代表每种机器人都应强行用 WBC。读取资产 mode 与 description；手臂分体控制、底盘控制和双足站立策略可各自拥有不同接口。
+- 用同事现有调试工具或 fa-py-libraries 的 Viser 逐项验证：HOLD、HOME 完成、关节运动、左右末端、夹爪、支持的底盘解锁功能。Viser 也需 source 同一运控 workspace。
+- HOME 通常是异步插值，不能刚进入 HOME 就切 HOLD。等实际到位，再进入下一阶段。
+
+G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试管任务会主动锁底盘。G1 参考：`/World/G1/G1_Lower/pelvis`，手臂控制 `isaac_waist`，腿腰不由该 OCS2 手臂控制器驱动；另需站立脚本和策略 runner。G1 场景行为脚本可能含本机绝对路径，需替换并验证模型文件。不要向 G1 照抄 G1D 的 BASE_LOCK/WBC 命令。
+
+## SDG 配置
+
+配置根：`exts/fasim.replicator.sdg/configs`。从最接近的现有配置复制，然后逐项修改。
+
+| 文件/字段 | 核验内容 |
+|---|---|
+| `<robot>/robot.yaml` | `robot_key`、articulation/base prim、实际 DOF 数、夹爪关节 |
+| `ee_links` | 动态父刚体和 TCP 固定平移；当前 offset 不表达任意固定旋转 |
+| `planning` | 本次运控使用的 URDF、TCP frame；多个缓存并存时显式指定 |
+| `tasks/<task>.yaml` | 场景、变体、相机 prim、动态物体、随机化、采集 preset |
+| `done_when` | 插入判据的 object/rack/孔偏移、xy/z/倾角/连续帧；新任务先确认是否适用 |
+
+`expected_dof_count` 是仿真 articulation 的 DOF 数，不是 `/joint_states` 的子集大小。相机/物体标识影响打包和训练字段，不能中途随意改名。
+
+当前 live 数据根来自 `FASIM_SDG_DATA`（默认 `~/fasim_data`），控制 socket 位于其 `.runtime` 下；若设 `FASIM_SDG_RUNTIME`，两边也要一致。Isaac 与 CLI 使用相同设置。交付示例的任务 `output.dir` 留空，随 `FASIM_SDG_DATA` 解析，离线 recorder 与初态快照也使用该根目录。显式 YAML 路径优先，跨机器需要核对。
+
+`done_when` 当前按世界 xy/z 和物体 +Z 倾角判定，不适用于任意倾斜插孔或其他任务。缺物体姿态时实现会跳过倾角检查；采集配置必须包含该数据。首次成功会锁存，还要人工检查后续归位没有破坏结果。以成功、悬空对齐、错孔/旁落、倾倒样本分别验证，不能只用成功样本标定阈值。
+
+## 编排配置
+
+配置根：lerobot_ros2 的 `examples/IsaacSim/robots/`。每台机器人有 `robot.yaml`，任务在 `task_configs/**`。复制任务包时保留隐藏的 `.meta`。
+
+- `robot.yaml`：唯一 `key`、动态 `base_link_entity_path`、ROS 接口、目标/指令 TCP frame；内部运控路径将外部 `ros2_stack.motion.required` 设为 false。
+- `.meta/objects/*.yaml`：动态物体 `object_prim_path` 和局部 grasp frame。物体实时位姿经 `/get_entity_state`，静态抓取偏移经 `/get_prim_attribute`。
+- 任务 YAML：`task_key`、`default_scene`、`scene_presets`、`runtime_defaults`、`task_queue`。先 HOME/单步，再组成完整动作及收尾。
+- 技能用 composer 当前 registry 中的名字。新增行为需要实现、注册和导入；新增一个 YAML 名称不会自动生成 skill。
+- SDG 的 `motion_launch.py` 负责两套 task key 映射；未命中 `DEFAULT_MAP` 时按同名处理。不同名的新任务需要补映射。
+
+执行目录必须包含目标 `robots/`，或显式 `--workspace <lerobot>/examples/IsaacSim`。不要照搬旧文档的 `--scene lift`；当前试管示例是 `default`，新任务看自己的 scene_presets。
+
+## 联合测试：验收 B
+
+在 SDG 扩展根目录，替换下面的 `ROBOT`/`TASK` 后操作；不把尖括号占位符原样传入 shell。
+
+```bash
+ROBOT=unitree_g1d
+TASK=sinopec_test_tube
+export LEROBOT_ROS2_DIR="$HOME/lerobot_ros2"
+./scripts/sdg.sh doctor
+./scripts/sdg.sh motion --robot "$ROBOT" --task "$TASK" --check
+```
+
+这是参考例子。预检只确认仓库、workspace、环境位置和映射，不证明 ROS 服务或技能执行成功。当前实现甚至可能在 activate 路径为空时预检成功，必须另外核实解释器和 `motion-generation` 能用。
+
+确认仿真/控制器已运行，停掉 Viser 连续目标，再用 `motion --robot ... --task ... --scene default` 执行一轮。手工隔离 SDG 启动问题时，使用：
+
+```bash
+motion-generation --workspace /path/to/lerobot_ros2/examples/IsaacSim \
+  --robot unitree_g1d --task-key pick_tube_full --scene default \
+  --no-reset --no-ensure-ros2-stack
+```
+
+故障按顺序排查：
+
+1. Isaac 扩展与资产：`fasim.ros2.nodes`、`isaacsim.ros2.control`、bridge、sim_control、Replicator、SDG 是否启用；Play/variant/prim 是否正确。
+2. SDG 通信与启动：doctor、socket、数据根、`motion --check`、旧编排进程。
+3. 编排与 ROS：第一条异常、controller 状态、服务、TF、物体/抓取点查询及技能参数。有服务不代表 prim 存在。
+
+## 采集质检：验收 C
+
+按以下顺序，命令选项先核对当前 `sdg.sh <command> --help`：
+
+1. 场景处于干净初始状态，保存并验证随机化快照；小范围随机化后确认物体落稳、无穿透、可达。
+2. `capture --preset smoke` → `status` → `stop`。先确认头相机和关节数据。smoke 不包含完整末端/物体，不能拿它验收任务成功。
+3. 恢复初态 → `capture --preset act_train` → `motion` → 等待收尾 → `stop`，保留真实 session 目录。
+4. `info <session>`、`pack <session> --robot ...`、`diag <session>/episode.npz`、`shots <session> --segment`。看图像是否更新、DOF/数据维度、NaN、TCP/物体位姿、时间戳、成功标记。
+5. 经菜单做关节/末端回放；确认驱动归属，不与编排同时写目标。回放显示轨迹不等于重新抓取必然成功。
+6. `auto --robot ... --task ... --rounds 2 --no-export --dry-run` 后再运行去掉 dry-run 的命令。检查初态恢复、随机化、失败识别、归位和每轮样本完整性。
+
+频率按场景物理步频与 every 换算，另外检查相机有效更新；不能用墙钟性能代替数据时间轴。最终交付一条成功样本、必要故障日志和当前配置版本，并列出未完成的测试。

@@ -1,0 +1,105 @@
+# 环境盘点与补齐
+
+已有仓库先检查，不重新 clone。下面的分支是 2026-12-01 SDG 开发基线，不是永久要求；若能力已经合入 main，应使用包含所需实现且与资产兼容的提交。
+
+| 仓库 | 当时的开发分支 | 要检查的能力 |
+|---|---|---|
+| FaSim-Isaac | `feature/ros2-control-node` | 内置运控扩展、SDG、Newton 启动 profile |
+| `robots` 子模块 | `feature/fix-newton` | articulation、ROS/Physics/EE 变体 |
+| `environment/fa-project-usd` | `feature/sinopec-test-tube-picking` | 示例测试环境；新项目可以使用自己的资产 |
+| lerobot_ros2 | `feature/uv` | uv 环境、编排配置、推理入口 |
+| ros2_ws 的 robot-descriptions | `feature/agilex` | description、内部硬件接口、控制配置 |
+| description 内的 humanoid/Unitree | `feature/g1-isaac-control` | 仅 G1/G1D 参考适配需要 |
+
+父仓 SHA 不足以复现。记录递归子模块 SHA；初始化/更新脚本可能跟随分支，运行后再次确认 gitlink。不要以 `git submodule update --remote --recursive` 作为环境修复的默认操作。
+
+## 1. 判断是否真的缺环境
+
+先看盘点脚本输出，再检查本地覆盖：
+
+- FaSim：`config/fa_sim.local.conf`，未配置的值回落到 `config/fa_sim.conf`。
+- lerobot_ros2：`.fa-env.toml` 和 `.fa-env.local.toml`；后者可能覆盖前者的 ROS 工作空间。
+- `run.sh --help`、`run.sh --list-kit-profiles`、`init.sh --help` 和 `sdg.sh --help` 是当前分支的 CLI 真源。
+- ROS 2 Jazzy/Python 3.12 是这套参考部署环境；Isaac SDG 使用 6.2.0 及以上，升级版本必须复测扩展。参考机器实际为 6.2.0-rc.14，不能把它写成所有 6.x 均验证。
+
+## 2. 缺失项对应操作
+
+### 运控工作空间
+
+先读该工作空间 README 与 init 脚本，确认是源码构建还是二进制依赖。参考 ros2_ws 的源码初始化入口：
+
+```bash
+bash init_repo.sh --private --ocs2=source --arms=source --common=source
+```
+
+只有缺源码或需要源码构建时才执行。确认机器人 description 及嵌套模块正确后，在工作空间根构建：
+
+```bash
+source /opt/ros/jazzy/setup.bash
+CMAKE_BUILD_PARALLEL_LEVEL=4 colcon build --symlink-install --executor sequential \
+  --packages-up-to unitree_g1_description unitree_g1d_description \
+    unitree_dex_description robot_common_launch ocs2_arm_controller \
+    ocs2_wbc_controller adaptive_gripper_controller basic_joint_controller \
+    arms_target_manager \
+  --cmake-args -DCMAKE_BUILD_TYPE=Release
+source install/setup.bash
+```
+
+这是一条按机器人选择的增量编译命令，不是整个工作空间全量构建。当前G1/G1D闭包为36包。新机器人替换Unitree description/夹爪包并补上自定义controller；修改xacro后重跑该命令，不重新init。必要包包括当前机器人的 description、robot_common_launch、控制器、OCS2 与对应消息接口。通过 `ros2 pkg prefix <package>` 确认来自选定 workspace，不能仅看“目录存在”。新增/修改 xacro、YAML、info 后要重建，并重启 Isaac 以加载新 install。
+
+### FaSim
+
+`./init.sh` 菜单 1 按需初始化资产；菜单 4 准备对应 Isaac 版本的 Jazzy underlay；菜单 5 安装 `fasim.steering.nodes`、`fasim.ros2.nodes`、`fasim.replicator.sdg` 并写入 Kit 配置。重装 Isaac 后重做扩展安装。不要把“扩展搜索路径存在”当成“扩展已启用”。
+
+本机覆盖示例，路径用当前机器值：
+
+```bash
+ISAACSIM_DIR="${HOME}/isaacsim"
+RUN_PHYSICS_BACKEND=newton
+RUN_KIT_PROFILE=newton-physx
+RUN_SET_CPU_PERFORMANCE=auto
+RUN_ROS2_WS="${HOME}/ros2_ws"
+RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
+```
+
+这是参考采集启动组合。Kit 名称、资产 `Physics` 变体和实际求解器需一起检查，不要仅凭 `newton` 字样强制改资产变体。由 FaSim `run.sh` 依次 source underlay/运控 workspace；不要绕过其 ROS 动态库处理直接照搬系统终端环境。
+
+### lerobot_ros2
+
+只补动作编排不需要训练、HUG 或灵巧手依赖：
+
+```bash
+bash init.sh set-backend uv
+bash init.sh all-motion
+bash init.sh ros2-workspace
+source .venv/bin/activate
+bash init.sh doctor
+```
+
+已有可用环境时不重复 all-motion。对照本地覆盖核实 workspace；用 `command -v python motion-generation`、`python -m pip show numpy lerobot` 和 import 路径确认实际解释器与包来源（若环境没有 pip，用 `uv pip show --python <python> ...`）。
+
+编排环境保持 ROS/cv_bridge 所需 NumPy ABI。不要为“缺 LeRobot”直接往编排环境执行 `install-lerobot`；它可能升级 NumPy。当前父仓 `.gitmodules` 已无 `submodules/lerobot`，旧机器残留 editable 安装不能当作新机器的安装依据。训练／导出按 [采训推参考](training-inference.md) 使用独立环境，并核对实际 checkpoint 配置；双足还需 [站立策略仓库](humanoid.md)。
+
+## 3. 运行前核验
+
+在 source 正确工作空间的终端运行（将包名换成当前机器人）：
+
+```bash
+ros2 pkg prefix robot_common_launch
+ros2 pkg prefix <robot>_description
+ros2 pkg prefix <controller_package>
+```
+
+展开实际 xacro，传 `ros2_control_hardware_type:=isaac_sim` 和实际 `isaac_prim_path:=...`，确认输出包含 `IsaacSimSystem` 及正确 prim。展开只是静态检查，不启动控制器。
+
+Isaac 打开测试场景并按该机器人的启动顺序 Play 后，再验：
+
+```bash
+ros2 node list
+ros2 control list_controllers -c /controller_manager
+ros2 control list_hardware_interfaces -c /controller_manager
+timeout 10 ros2 topic echo /clock --once
+timeout 10 ros2 topic echo /joint_states --once
+```
+
+有命名空间时替换控制器和话题路径；只要求本次模式需要的控制器 active。然后进入接入流程的验收 A。

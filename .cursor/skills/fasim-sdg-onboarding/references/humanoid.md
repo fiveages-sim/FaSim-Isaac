@@ -1,0 +1,49 @@
+# 双足人形：站立与上身控制分离
+
+只在机器人需要腿部站立控制时读此页。详见 handbook 第 13 节。先问当前控制方案与目标，不能因机器人长得像人就默认接 G1 策略。
+
+## 先检查控制权
+
+列出腿、腰、臂、夹爪各由哪个控制器写 command。state 接口可以共享，command 不应互抢。G1 参考：ROS `split_body`／`enableBody=false`，OCS2 用 `isaac_waist.info` 规划双臂；腿由外部 Unitree 站立策略，腰由当前 USD 驱动保持。NVIDIA Balance 会控制腰，不能未经验证就替换。
+
+## 仓库与版本
+
+`robot-policy-deployment` 独立仓库 main；本机 `8c0578137073` 另有控制脚本和 Unitree runner 未提交修改。新电脑须确认这些修复已交付，不能只报 HEAD 相同就声称复现。
+
+外部 Python 3.11／uv／ONNX Runtime，TCP `127.0.0.1:18791`，不需要 ROS。Isaac 侧由行为脚本提供服务，不另起控制器 Python 进程。脚本模型路径以该仓库为根解析。
+
+## 资产和操作
+
+- G1 articulation：`/World/G1/G1_Lower/pelvis`；SDG DOF 33。不要套用 G1D 根和 32 DOF。
+- `/World` 保留 `OmniScriptingAPI`，`omni:scripting:scripts` 绑定本机 `src/g1_policy_deployment/isaac_sim/g1_sim_controller.py`；启用 `omni.behavior.scripting.core`。
+- 换电脑先改 USD 脚本路径；换机器人根需检查脚本 `ROOT`（当前尚未配置化）。不通过盲改关节增益解决路径问题。
+- Stop 打开场景 → `SIM CONTROLLER WAITING` → 启动一个 runner → 首条有效命令自动 Play → 站稳后验双臂／夹爪 → SDG。
+
+```bash
+cd ~/robot-policy-deployment
+env -u PYTHONPATH uv run --locked python -m g1_policy_deployment.policies.unitree.policy_runner
+```
+
+结束先 Ctrl+C runner，等 `Session drive parameters restored` 再 Stop。出现明确 reload/reset 提示则重载场景。不能同时起两个站立 runner 或另一套腿部控制。
+
+## 按最终记录解释问题
+
+飞书后续记录修复了 physics-view 重建时的重附着、观测中手臂运动干扰和手动 Stop 后锁定，均需核对实际工作区代码。不能复制早期“尚未修”的段落当现状。
+
+composer 的 `align_segments` 和 interface 的超时实验已回退；保留的是 SDG 的逐帧基座 FK、失败轮排除及 HOME 兜底。当前仍可能出现交接掉管、无反馈超时、单次 replan 对机体漂移敏感。记录漂移与任务结果，不把调松成功阈值当成精度修复。
+
+G1 已验证到编排／采集；不能把 G1D 的 ACT 成功记录套给它。训练和部署必须保持站立策略、机体漂移及坐标语义一致。
+
+## 最小采集验收
+
+先按采集参考设置独立数据根，任务 YAML 的 `output.dir` 保持留空，并确认当前 Isaac 的 runtime/socket。在另一个终端运行正式入口，不使用 G1D 本机调试包装脚本：
+
+```bash
+cd ~/FaSim-Isaac
+./exts/fasim.replicator.sdg/scripts/sdg.sh doctor
+./exts/fasim.replicator.sdg/scripts/sdg.sh auto \
+  --robot unitree_g1 --task sinopec_test_tube \
+  --rounds 1 --every 10 --camera all --no-export
+```
+
+分别报告站立运行、动作执行、采集完整、任务几何成功四项。此次目标允许最后一项失败，不允许卡住或伪造成功标签。最新本机证据见仓库 `docs/G1_SDG_RETEST_20261202.md`，属于可选补充，不改变部署主线。

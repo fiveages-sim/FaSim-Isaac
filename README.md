@@ -2,6 +2,16 @@
 
 FaSim-Isaac 是第五纪仿真平台的 Isaac Sim 资产快速部署仓库，旨在通过一键脚本将所有仿真所需的机器人 USD 模型与场景环境资产拉取到本地，并配置 ROS2 工作空间，方便用户快速搭建 Isaac Sim 仿真环境。
 
+## SDG 与内置运控
+
+本分支还包含 Isaac 进程内 `ros2_control`、Replicator 数据采集、随机化、回放和数据处理。动作编排由独立的 lerobot_ros2 仓库提供，description 与控制器来自已编译的 ROS 2 工作空间。
+
+- [SDG 使用说明](exts/fasim.replicator.sdg/README.md)：采集、编排入口、配置和数据字段。
+- [Cursor 接入技能](.cursor/skills/fasim-sdg-onboarding/SKILL.md)：先检查同事已有环境，再补齐资产、内置运控、编排和采集；无需一律重装。
+- 当前 SDG 参考链路使用 Isaac Sim 6.2.0 及以上。`ROS=fiveages` 配合 description 的 `hardware=isaac_sim` 启动内部控制器；同一机器人不要同时启动外部 controller manager。
+
+G1/G1D 是参考适配，其他机器人按自身资产和接口配置。新任务的成功判据、技能或任务名映射可能仍需补代码。
+
 ## 快速开始
 
 ### 1. 克隆主仓库
@@ -50,7 +60,7 @@ cd FaSim-Isaac
 
 #### 操作 4：配置 Isaac ROS2 Jazzy Workspace
 
-可选 Isaac Sim 版本（菜单会查询 GitHub 最新 3 个稳定 tag，失败则回退 `config/fa_sim.conf`），下载对应 ROS workspaces，提取 `jazzy_ws` 到 `isaac_jazzy_ws/`，安装 rosdep / colcon 依赖，构建工作空间并写入 `~/.bashrc`。也可通过环境变量指定：`ISAAC_SIM_VERSION=6.0.1 ./init.sh`
+可选 Isaac Sim 版本（菜单会查询 GitHub 最新 3 个稳定 tag，失败则回退 `config/fa_sim.conf`），下载对应 ROS workspaces，提取 `jazzy_ws` 到 `isaac_jazzy_ws/`，安装 rosdep / colcon 依赖，构建工作空间并写入 `~/.bashrc`。也可通过环境变量指定：`ISAAC_SIM_VERSION=6.2.0 ./init.sh`
 
 #### 操作 5：安装 FaSim 扩展并启用脚本静默
 
@@ -58,6 +68,7 @@ cd FaSim-Isaac
 
 - **舵轮控制节点**：`exts/fasim.steering.nodes` → `extsUser/`，写入 full / Newton / streaming kit。Linkhou / Taku 用 `SwerveController`，避免 ScriptNode 关掉 Action Graph。
 - **ROS2 Control 节点**：`exts/fasim.ros2.nodes` → `extsUser/`，同上 kit。提供 `ROS2ControlLaunch`（in-process ControllerManager / emit_control，G1D·G1·W2 等）。
+- **SDG 扩展**：`exts/fasim.replicator.sdg` → `extsUser/`，写入所用 kit 的扩展依赖。启动后用 `sdg.sh doctor` 检查通信。
 - **ROS / pink 策略**：`./run.sh` 设 `FASIM_FULL_HOST_ROS=1`——保留完整 `/opt/ros` LD+AMENT（workspace 在前），只清 PYTHONPATH，并禁用 `isaacsim.robot_motion.pink*`（与 apt pinocchio/eigenpy 冲突）。原版 `isaac-sim.sh` 仍走强隔离（剥掉 `/opt/ros` LD），好让 pink 示例能开。
 - **脚本静默**：`opt_in = true` 与 `ignoreWarningDialog = true`（授权残留 ScriptNode、跳过 ArtVIP 行为脚本弹窗）。
 
@@ -87,7 +98,7 @@ cd FaSim-Isaac
 
 ### 配置说明
 
-与 `fa_w2_ws` 类似，脚本共用 bash 配置文件：
+脚本共用 bash 配置文件；运控工作空间路径按本机填写：
 
 | 文件 | 说明 |
 |------|------|
@@ -105,11 +116,12 @@ cp config/fa_sim.local.template.conf config/fa_sim.local.conf
 
 ```
 FaSim-Isaac/
-├── init.sh                       # 一键初始化；选项 5 安装舵轮 + ROS2 Control 扩展
+├── init.sh                       # 一键初始化；选项 5 安装舵轮、ROS2 Control 和 SDG 扩展
 ├── run.sh                        # Isaac Sim 普通 GUI 启动（交互选配置）
 ├── run_headless.sh               # Headless Streaming 入口
 ├── exts/fasim.steering.nodes/    # 舵轮控制 OmniGraph 节点
 ├── exts/fasim.ros2.nodes/        # ROS2ControlLaunch / emit_control
+├── exts/fasim.replicator.sdg/   # 数采、随机化、编排启动与回放
 ├── tools/artvip_kitchen.py       # 下载官方 ArtVIP
 ├── config/
 │   ├── fa_sim.conf               # 共用配置（init / run）
@@ -144,3 +156,5 @@ python tools/artvip_kitchen.py download              # environment/ArtVIP/
 ## License
 
 This package is licensed under the Apache License 2.0. See the [LICENSE](LICENSE) file for details.
+
+完整部署、G1D 采训推和双足站立接入见 [SDG 交接手册](docs/SDG_HANDBOOK.md)。智能体从 [.cursor/skills/fasim-sdg-onboarding/SKILL.md](.cursor/skills/fasim-sdg-onboarding/SKILL.md) 先做环境问诊。

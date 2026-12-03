@@ -1,0 +1,61 @@
+---
+name: fasim-sdg-onboarding
+description: 对 FaSim SDG、Isaac 内置运控、motion-generation 和 LeRobot 采训推做环境问诊、接入配置及验收；适用于同组交接、已有部分环境、新机器人适配和数据闭环排查。
+---
+
+# SDG 接入与交接
+
+从开发者现有环境继续工作，先诊断，再按目标补齐。G1D 是轮式双臂任务的参考，G1 是另含站立策略的双足案例，都不是所有机器人的硬编码模板。
+
+## 先问诊，不直接改文件
+
+1. 读取已有说明、仓库状态和本地配置。缺路径先查当前及相邻工作空间。不要因文档里写了安装步骤就直接执行。
+2. 输出简短状态表：平台／机器人、父仓与子模块分支和 SHA、未提交改动、Isaac 版本与启动 profile、实际 ROS workspace、编排／训练 Python、场景、SDG／编排包、已验证到哪一步。
+3. 对仍未知的目标集中询问：本次是只检查环境、补齐数采、接新机器人、批量采集，还是训练后仿真闭环？机器人是轮式／固定基座／双足，是否涉及实机？已经明确的答案不再重复询问。
+4. 目标未明确时只做只读检查。明确后给出缺口、拟改文件和验收点，在用户授权范围内继续，不为每项常规配置修改重复请示。
+
+```bash
+python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
+  --fasim /path/to/FaSim-Isaac --lerobot /path/to/lerobot_ros2 \
+  --ros-ws /path/to/ros2_ws --isaacsim /path/to/isaacsim
+```
+
+脚本不安装、不切分支、不 source 配置、不启动 ROS。`submodule status` 的 `+` 只是 gitlink 差异，另查子模块源码状态。目录存在不代表包可导入或服务可用。
+
+## 按缺口读资料
+
+| 当前缺口 | 只读相关材料 |
+|---|---|
+| 分支／依赖／启动配置不清楚 | [环境检查](references/environment.md) |
+| 同事运控已完成，尚未接内部节点、SDG 或编排 | [接入与验收 A—C](references/integration.md) |
+| 批量采集、数据转换、ACT 或在线推理 | [采训推与快速验证](references/training-inference.md) |
+| 主线之外的误判、历史故障、数据工具或本机包装脚本 | [调试补充](references/troubleshooting.md) |
+| 双足腿部策略、控制权、站立与编排干扰 | [双足人形](references/humanoid.md) |
+
+完整可执行教程在 [handbook](../../../docs/SDG_HANDBOOK.md)。只读当前阶段需要的章节，不让开发者重新走所有步骤。
+
+正式示例使用扩展的 `scripts/sdg.sh`；`tools/sdg-local-test.sh` 只在本机调试补充中出现，不是安装或运行依赖。编译按环境参考的 `--packages-up-to` 依赖闭包命令，避免默认全量构建。
+
+## 修改顺序与接口约定
+
+1. **优先配置**：本机覆盖 → 新机器人 SDG 包 → 新机器人编排 YAML／资产 variant → description 和 info。复用已有 controller/interface；不为换路径、帧名或机型增加源码分支。
+2. 只有当前 schema／接口不能表达需求时才改源码，并说明缺口与回归范围。例如异名任务的 `motion_launch.DEFAULT_MAP`、新任务成功判据、含固定旋转的 TCP offset 目前尚未完全配置化，不虚构不存在的配置键。
+3. 当前主线：`ROS=fiveages` 内部 `ROS2ControlLaunch`，xacro `isaac_sim` → `IsaacSimSystem`。不再对同一机器人启动外部 controller manager。资产根和 articulation 根可能不同。
+4. SDG 用 Replicator／仿真状态采集；CLI → Isaac 为 Unix socket，编排／推理 → 运控和仿真查询为 ROS。分别排查，不把话题录制教程当作 SDG 实现。
+5. SDG 与编排是两套配置；核对 robot/task key、物体 prim、坐标系和 skill 注册。SDG 启动编排保留 `--no-reset --no-ensure-ros2-stack`。
+6. `joint_pos` 是观测，`joint_pos_cmd` 是目标。实测末端用动态刚体＋TCP，指令末端由匹配的 planning URDF 做 FK。基座运动、四元数顺序和夹爪语义必须与部署一致。
+7. 当前 `done_when` 为插管几何判据，成功会锁存；人工检查收尾是否破坏结果。编排退出 0 不能当成功标签。G1 的实验性 `align_segments`／无反馈超时补丁已回退，不写成必需功能。
+8. 编排 `.venv` 与 LeRobot `.venv-train` 分离；新电脑不依赖残留的 LeRobot editable 子模块。训练／离线导出清理进程 `PYTHONPATH`，在线推理 source ROS 并检查实际 NumPy 路径、禁用 cv_bridge。
+
+保留已有改动；不自动 reset、stash、更新全部子模块或把开发分支改成 main。子模块按团队指定分支记录 SHA；更新到同一分支最新和向 main 合并是不同动作。父仓不能 fast-forward 时不强推或重置，用有针对性的兼容修改与回归报告说明 merge 潜力。
+
+## 按验收点推进
+
+- **A 资产与运控**：变体、内部控制器、状态／TF、双臂／夹爪和支持的底盘；双足另验站立及控制权。
+- **B 编排**：配置预检 → 单步 → 完整任务；服务、物体查询、坐标转换和归位正常。
+- **C 采集**：随机化 → 短样本 → 完整样本 → 质检／回放 → 小批量。首次用 `auto --no-export` 保留原始帧。
+- **D 策略**：数据加载与动作语义 → 独立训练环境 → checkpoint → 原基准仿真推理 → 新数据／新模型。G1D 基准不证明 G1 或任意机器人已闭环。
+
+已有同机、同配置的有效验收可复用；目标只到 B 就不擅自开始批量采集、训练或实机控制。没有启动 Isaac 就标“静态／离线验证，运行验收待做”。
+
+交付时给出修改文件、实际检查及结果、未完成运行验收、下一条可复制命令。只做诊断时给下一步建议，不修改源码。默认不提交、不推送；远端文档写入另以用户授权为准。

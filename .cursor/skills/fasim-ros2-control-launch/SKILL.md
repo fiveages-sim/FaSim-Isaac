@@ -41,7 +41,7 @@ the **node + synth + ATM** playbook from G1/G1D bring-up.
 
 ### W2 / W2R: `Robot` variant == description stem
 
-Same USD asset [`FiveAges/Gen2/W2`](robots/humanoid/FiveAges/Gen2/W2/). Product SKU is the
+Same USD asset [`FiveAges/Gen2/W2`](../../../robots/humanoid/FiveAges/Gen2/W2/). Product SKU is the
 `Robot` variant name (Galaxea-style arm pin + emit robot, **no remap table**):
 
 | `Robot=` | Arms pinned | emit `--robot` | Env |
@@ -51,7 +51,7 @@ Same USD asset [`FiveAges/Gen2/W2`](robots/humanoid/FiveAges/Gen2/W2/). Product 
 | `robot` (legacy) | same as w2 | node aliases → `fiveages_w2` | — |
 | `none` | (manual Arm_*) | error if `inputs:robot` empty | — |
 
-`ROS=fiveages` → [`payloads/ROS/fiveages.usda`](robots/humanoid/FiveAges/Gen2/W2/payloads/ROS/fiveages.usda):
+`ROS=fiveages` → [`payloads/ROS/fiveages.usda`](../../../robots/humanoid/FiveAges/Gen2/W2/payloads/ROS/fiveages.usda):
 CM + `/clock`; **no** body JointState topic bridge; pushes `Linkhou_S2` `ROS=enable`
 for chassis cmd_vel/odom. `inputs:robot=""` → node walks ArtRoot ancestors for
 `Robot` (ArtRoot is `base_link`, variant lives on `/FiveAges_W2`).
@@ -278,7 +278,7 @@ robots must follow the same `ROS_Clock` pattern — never bind `/clock` to
 - [ ] mode = full_body | split_body | demo
 - [ ] robot = unitree_g1d / … OR empty + Robot=fiveages_w2|fiveages_w2r (name == package stem)
 - [ ] enableArmsTargetManager; type empty → EE / EE_Left|Right / Left_Arm|Right_Arm EE → 运控 key (PascalCase→lower except CR5 AG2F*)
-- [ ] Physics=physx pinned; ROS=fiveages; PhysX-only PhysicsScene; /clock if useSimTime
+- [ ] ROS=fiveages; Physics variant and PhysicsScene match the selected backend/profile (see §1); avoid stale env/mount pins; /clock if useSimTime
 - [ ] `ROS=fiveages` clock node `resetOnStop=1` (sim time restarts on Stop)
 - [ ] `/clock` comes from the on-demand `ROS_Clock` graph (`OnPhysicsStep` → `PublishClock`), **not** `ROS_Control/OnPlaybackTick` (see §4.1)
 - [ ] W2 Xhand/Dex EE: mount deletes nested ArtRoot schemas (not only `active=false`)
