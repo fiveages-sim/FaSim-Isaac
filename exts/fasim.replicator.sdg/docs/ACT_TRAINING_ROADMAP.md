@@ -1,5 +1,7 @@
 # sdg 数据 → ACT 训练（本文范围：采集侧）
 
+> 本文含历史实验环境与命令，不是新机器的锁定安装方案。当前父仓已不再登记 `submodules/lerobot`；下文 0.3.4 editable 记录不能通过普通 clone 复现。先核对实际 import 路径、源码 commit、NumPy ABI 和 export-check，再复用训练记录。SDG 在 Isaac 内直接采集，不能把终端 cv_bridge 的问题等同于 SDG 相机故障。
+
 日期：2026-11-13
 适用：lerobot **v0.5.1**
 
@@ -37,8 +39,7 @@ cd ~/lerobot_ros2
 ./init.sh setup-train-env          # 等价于菜单 t
 ```
 
-**如果在 Cursor 内置终端执行**，必须先覆盖 `UV_CACHE_DIR`，否则 uv 会把包写到
-`/tmp/cursor-sandbox-cache/...`，`.venv-train` 永远只有 100K 空壳（已实测踩坑两次）：
+若 `UV_CACHE_DIR` 指向不可写或失效的临时缓存，可指定本机可写缓存；这不是所有 Cursor 终端的必需步骤：
 
 ```bash
 env UV_CACHE_DIR="$HOME/.cache/uv" ./init.sh setup-train-env

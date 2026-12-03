@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from .types import CameraSpec, RobotSpec, TaskSpec
+from . import runtime
 
 CONFIG_ROOT = Path(__file__).resolve().parents[3] / "configs"
 """``<ext>/configs`` — this module lives at ``<ext>/fasim/replicator/sdg``."""
@@ -162,7 +163,9 @@ def load_task_config(
 
     record = {**(default.get("record") or {}), **(raw.get("record") or {})}
     output = raw.get("output") or {}
-    out_dir = output_override or Path(str(output.get("dir") or default["output"]["dir"]))
+    # Empty YAML output follows the same root as capture and randomization.
+    raw_out = output_override or output.get("dir") or (default.get("output") or {}).get("dir")
+    out_dir = Path(str(raw_out)).expanduser().resolve() if raw_out else runtime.data_root()
 
     scene = Path(str(raw["scene_usda"]))
     if not scene.is_absolute():

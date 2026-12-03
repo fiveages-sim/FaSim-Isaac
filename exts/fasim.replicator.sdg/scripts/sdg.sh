@@ -154,10 +154,20 @@ case "$CMD" in
         export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
         exec "$PY" "${SCRIPT_DIR}/cli.py" "$CMD" "$@"
         ;;
-    preview|list|describe|record|render)
+    preview)
         need_isaac_py
         export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
         exec "$ISAAC_PY" "${SCRIPT_DIR}/cli.py" "$CMD" "$@"
+        ;;
+    describe)
+        PY="$(pick_python)" || die "找不到带 PyYAML 的 python3（设 SDG_PYTHON）"
+        export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+        exec "$PY" -m fasim.replicator.sdg "$CMD" "$@"
+        ;;
+    record|render)
+        need_isaac_py
+        export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+        exec "$ISAAC_PY" -m fasim.replicator.sdg "$CMD" "$@"
         ;;
     "")
         # 无参数 = 交互式主菜单（推荐日常使用）

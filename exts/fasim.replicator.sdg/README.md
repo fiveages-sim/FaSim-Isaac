@@ -4,14 +4,21 @@
 （实测 + 指令）、末端位姿（实测 + 指令）、交互物体位姿。
 
 采集挂在 `physics step` 回调上，与渲染/控制在同一个 `app.update()` 时钟里，
-**不接管控制、不起额外线程**，所以不会干扰运控。
+不接管控制。图像渲染和数据写盘仍会消耗资源，正式采集前应检查控制稳定性、墙钟吞吐和相机有效更新频率。
 
 ---
+
+## 阅读入口与适用范围
+
+初次部署或接入新机器人，先用 [Cursor 接入技能](../../.cursor/skills/fasim-sdg-onboarding/SKILL.md) 盘点已有环境，再读本页的采集接口。主链路是 **Isaac 内置运控 + Replicator/仿真状态采集**，不是从 ROS 话题录制。
+
+`docs/TOPIC_CAPTURE_SETUP.md`、benchmark 和 DEBUG_LOG 保存历史对照实验；其中的外部运控步骤不应套到 `ROS=fiveages` 主链路。
 
 ## 快速开始
 
 ```bash
-# 1) 启动仿真（另一个终端，自动带运控）
+# 1) 启动 Isaac，打开测试场景；确认 ROS=fiveages 后按机器人启动顺序 Play
+#    内部控制器正常后才采集；仅执行 run.sh 不会自动完成场景配置
 cd ~/FaSim-Isaac && ./run.sh
 
 # 2) 交互式采集（推荐）
@@ -36,25 +43,14 @@ cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
 
 | 项 | 要求 |
 |---|---|
-| Isaac Sim | 6.2（其他 6.x 大概率可用，6.0/6.1 未验证） |
+| Isaac Sim | 6.2.0 及以上；参考机器为 6.2.0-rc.14，换版本需复测，6.0/6.1 不作为本链路部署基线 |
 | Python（终端侧） | 3.10+，需 `numpy` + `PyYAML` |
 | Python（导出 LeRobot） | 需 `lerobot` + `pyarrow` + `av`（见下） |
-| ROS 2 | **可选**。只有 `live --drive ee` 和 `fk` 的诊断需要对 rclpy；采集本身不需要。 |
+| ROS 2 | 采集 CLI 不依赖 ROS；内部运控、动作编排、物体查询及在线末端回放需要相应 ROS 环境。 |
 
 ### 1. 让 Isaac 加载扩展
 
-扩展目录放在 `<repo>/exts/fasim.replicator.sdg`，随 Isaac 启动自动加载。
-如果 Isaac 没自动发现它，把路径加到 Kit 的扩展搜索路径：
-
-```bash
-# 方式 A：启动时追加（临时）
-./run.sh --ext-path ~/FaSim-Isaac/exts
-
-# 方式 B：写进 Kit 配置（持久）
-# ~/isaacsim/apps/isaacsim.exp.full.kit 里加：
-#   [settings.app.exts]
-#   folders = ["...", "/home/<user>/FaSim-Isaac/exts"]
-```
+在 FaSim 根目录运行 `./init.sh`，选择菜单 **5**，将本仓库扩展链接到 Isaac 的 `extsUser` 并写入 Kit 依赖。确认 `ISAACSIM_DIR` 指向实际安装位置，完成后重启 Isaac。扩展搜索路径中有目录，不代表该扩展已启用。
 
 **验证加载成功**：Isaac 终端应打印：
 
@@ -109,7 +105,7 @@ export LE_ROBOT_PYTHON=/path/to/python    # export（需要 lerobot）
 
 ## 配置：机器人与任务隔离
 
-**本仓库的代码里不含任何具体机器人名**。所有机器人相关信息都在配置目录下：
+机器人资产路径、相机和采集项主要在配置目录中隔离。当前代码仍包含参考任务映射与插入任务判据，适配边界见下文：
 
 ```
 configs/
@@ -150,7 +146,9 @@ cp configs/unitree_g1d/robot.yaml configs/<new_robot>/robot.yaml
 $EDITOR configs/<new_robot>/tasks/<new_task>.yaml
 ```
 
-**不需要改代码。** 若目录下只有一个候选，`sdg.sh` 会自动选中；有多个才问。
+复用已有数据类型和任务能力时，主要修改配置。不同任务名需核对 `motion_launch.py` 的 `DEFAULT_MAP`；新动作需在 composer 注册技能；非插入任务需扩展 `completion.py` 或采用明确的人工标签。不能仅改 object/rack 名称就认为完成了成功判据适配。
+
+若目录下只有一个候选，`sdg.sh` 会自动选中；有多个才问。
 
 ### `ee_links` 与 `planning` 为什么要分开
 
@@ -190,9 +188,9 @@ $OCS2_PLANNING_URDF_DIR (默认 /tmp) / ocs2_ros2 / <robot> / planning_urdf / <h
 ```
 
 hash 由 xacro 映射参数决定、无法复算，所以按 **mtime 取最新**（改过配置会
-生成新 hash，最新的就是当前在用的）。
+生成新 hash）。多机器人、多配置或旧缓存并存时，最新文件不一定属于当前会话；应核对日志或显式填写本次运控使用的路径。
 
-设 `urdf: none` 可关闭 FK —— 此时 EE 回放会退回实测位姿，精度差 7~9mm。
+设 `urdf: none` 可关闭 FK。末端回放退回实测位姿时，语义已不同于指令轨迹；误差需要在当前机器人上测量，不能沿用参考实验的数值。
 
 ---
 

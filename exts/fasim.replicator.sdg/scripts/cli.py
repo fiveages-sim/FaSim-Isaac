@@ -923,8 +923,8 @@ def cmd_randomize_check(args: argparse.Namespace) -> int:
     # 所以直接提示用户在 Script Editor 执行）
     _log("可行性验证需要在 **Isaac 的 Script Editor** 里执行（它要逐物理步推进）：")
     _log("")
-    _log("    exec(open('/home/fiveages/FaSim-Isaac/exts/fasim.replicator.sdg/"
-         "scripts/verify_randomize.py').read())")
+    script = Path(__file__).resolve().with_name("verify_randomize.py")
+    _log(f"    exec(open({str(script)!r}).read())")
     _log("")
     _log("或在 sdg 菜单里选「随机化 → 可行性验证」，它会给出同样的指令。")
     _log(f"（当前上下文: {robot}/{task}；默认 10 轮、settle 60 步）")
@@ -1355,7 +1355,8 @@ except Exception as exc:
     print(f"IMPORT_FAIL {{exc}}"); sys.exit(3)
 import numpy as np
 try:
-    ds = LeRobotDataset(repo_id={args.repo_id!r}, root={str(root)!r})
+    ds = LeRobotDataset(repo_id={args.repo_id!r}, root={str(root)!r},
+                       video_backend={args.video_backend!r})
 except Exception as exc:
     print(f"LOAD_FAIL {{type(exc).__name__}}: {{exc}}"); sys.exit(4)
 print(f"OK frames={{len(ds)}}")
@@ -1638,7 +1639,9 @@ def cmd_diag(args: argparse.Namespace) -> int:
             _log(f"  {side}: 起始 {d[0]*1000:.0f}mm → 最近 {d.min()*1000:.0f}mm"
                  f" @f{i}  接近量 {approach:.0f}mm"
                  + ("   ✅" if ok else "   ⚠ 没明显接近"))
-            verdicts.append((ok, f"{side} 接近 {label} {approach:.0f}mm"))
+            # 接近量取决于随机初态、TCP偏移和任务角色，仅供观察，不能判数据损坏。
+            if not ok:
+                _log("    提示仅供人工复核；不计入数据完整性失败，也不代表任务失败。")
         _log("  注: tcp 通常是法兰，实际夹持点在指尖前方，"
              "真抓到物体时距中心 10-15cm 属正常")
 
@@ -2498,6 +2501,8 @@ def main(argv: list[str] | None = None) -> int:
     exc.add_argument("--repo-id", default="check", help="repo_id（加载时任意值即可）")
     exc.add_argument("--lerobot-python", default="",
                      help="能 import lerobot 的 python；留空自动找")
+    exc.add_argument("--video-backend", default="pyav", choices=["pyav", "torchcodec"],
+                     help="图像解码后端；默认 pyav，与参考 ACT 训练配置一致")
     exc.set_defaults(func=cmd_export_check)
 
     bn = sub.add_parser(

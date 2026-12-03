@@ -7,7 +7,7 @@
 
 ```bash
 # 1) 安装扩展（只需一次；Isaac 升级后重跑）
-cd ~/FaSim-Isaac && ./init.sh        # 选 isaac_local
+cd ~/FaSim-Isaac && ./init.sh        # 选菜单 5：安装本机扩展
 
 # 2) 启动仿真（和平常一样）
 ./run.sh

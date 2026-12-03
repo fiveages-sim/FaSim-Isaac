@@ -157,16 +157,8 @@ cameras:
 # 输出（与 _default.yaml 的 output.dir 拼接为 <dir>/<robot>/<task>/）
 # ---------------------------------------------------------------------------
 output:
-  # 必须与 runtime.data_root() 一致（默认 ~/fasim_data）！
-  #
-  # 这里踩过坑：原来写的是 /home/fiveages/fasim_sdg，而 capture 的默认输出
-  # 走 runtime.default_session_dir() = ~/fasim_data/<robot>/<task>。
-  # 结果「初始位姿快照」被写到 ~/fasim_sdg/...，采集数据写到 ~/fasim_data/...，
-  # 随机化读到的是另一份快照 —— 表现为「随机化结果和预期不符」而且很难查。
-  #
-  # 若要用别的目录，改这里的同时也要设 FASIM_SDG_DATA 环境变量，
-  # 让 runtime.data_root() 跟着变（或者统一用 --out 显式指定）。
-  dir: /home/fiveages/fasim_data
+  # 留空以复用采集和随机化的数据根；设置 FASIM_SDG_DATA 即可切换。
+  dir: null  # FASIM_SDG_DATA；未设置时使用当前用户的 ~/fasim_data
 
 record:
   capture_fps: 30

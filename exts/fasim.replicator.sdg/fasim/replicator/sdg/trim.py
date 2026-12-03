@@ -70,7 +70,7 @@ def load_tracks(session_dir: str | Path) -> dict[str, Any]:
             for k in keys:
                 if k == "joint_pos" or k.startswith("obj/"):
                     extras.setdefault(k, [])
-                if (k.endswith("_pos") or k.endswith("_quat")) and k != "joint_pos":
+                if (k.endswith("_pos") or k.endswith("_quat") or k == "joint_pos_cmd") and k != "joint_pos":
                     extras.setdefault(k, []).append(
                         np.asarray(z[k], dtype=np.float64).reshape(-1)
                     )
@@ -400,7 +400,7 @@ def _write_segment(
             payload[f"{side}_pos"] = np.full((n, 3), np.nan)
             payload[f"{side}_quat"] = np.full((n, 4), np.nan)
     for k, v in data["extras"].items():
-        if k.startswith("obj/") and len(v) >= e + 1:
+        if (k.startswith("obj/") or k == "joint_pos_cmd") and len(v) >= e + 1:
             payload[k] = v[s:e + 1]
 
     np.savez_compressed(out, **payload)

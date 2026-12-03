@@ -760,10 +760,8 @@ def main() -> int:
         elif any_followed:
             good = [f"{r['side']}/{r['axis']}" for r in real if abs(r["follow_ratio"]) >= 0.5]
             print(f"  ✅ 运控确实能跟随（{', '.join(good)}）")
-            print("     ⇒ 运控链路没问题。机器人不动的原因是**策略输出太小/观测冻结**：")
-            print("        - chunk_size=100 配 n_action_steps=1，只执行第 1 帧就重预测")
-            print("        - 观测几乎不变 → 预测几乎不变 → 死锁")
-            print("     ⇒ 下一步：n_action_steps 提到 ~50 重训，或闭环里做 action chunk 队列")
+            print("     本次阶跃有响应；这不证明完整轨迹、FSM 持续状态或策略观测正确。")
+            print("     继续核对双臂各轴残差、任务过程中的 FSM 以及策略目标/实测轨迹。")
         else:
             # 接受了但跟不动 —— 逐轴分析
             print("  ⚠️ 运控**接受了指令但跟不上**（内部目标变了，末端没跟上）")

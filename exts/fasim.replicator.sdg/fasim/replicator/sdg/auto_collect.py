@@ -993,7 +993,8 @@ def run_batch(
 
     _log("=" * 62)
     ok_n = sum(1 for r in results if r.get("ok"))
-    _log(f"汇总: {ok_n}/{len(results)} 轮成功")
+    task_ok_n = sum(1 for r in results if r.get("task_success"))
+    _log(f"汇总: {ok_n}/{len(results)} 轮采集完成，{task_ok_n}/{len(results)} 轮任务判定成功")
     for i, r in enumerate(results, 1):
         if r.get("ok"):
             tr = (r.get("products") or {}).get("trim_report") or {}

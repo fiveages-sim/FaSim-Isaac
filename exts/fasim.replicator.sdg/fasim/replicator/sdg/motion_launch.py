@@ -1,52 +1,10 @@
-"""一键起编排 —— 从 sdg 侧拉起 motion-generation 跑一遍任务。
+"""从 SDG 启动独立的 motion-generation 子进程。
 
-为什么放在这里
-==============
-日常数采的操作顺序是::
-
-    ./run.sh                      # 1. 起 Isaac（运控随之进程内启动）
-    ./sdg.sh randomize            # 2. 随机化物体
-    ./sdg.sh capture              # 3. 开始采集
-    cd ~/lerobot_ros2 && motion-generation ...   # 4. 切仓库跑编排
-    ./sdg.sh stop                 # 5. 回 sdg 停采集
-
-第 4 步要切仓库、source venv、敲一长串参数 —— 每次采集都来一遍，还容易
-忘记 `--no-reset`（会导致编排把刚随机化的物体冲掉）。所以把这一步收进
-sdg：`./sdg.sh motion`。
-
-关键约束
-========
-1. **必须 ``--no-reset``**
-   编排默认会 reset 环境（timeline STOP+PLAY），那会把随机化的物体
-   打回 USD 初始位。采集循环依赖「随机化 → 不动场景 → 跑任务」。
-
-2. **不自己起 ROS 栈**
-   ``robots/Unitree/G1D/robot.yaml`` 里 ``ros2_stack.motion.required: false``
-   —— 运控是随 Isaac 的 Play 在**进程内**拉起的。再加
-   ``--ensure-ros2-stack`` 会启动第二套控制器，抢同一个 domain。
-   所以固定传 ``--no-ensure-ros2-stack``。
-
-3. **要在 lerobot_ros2 的 venv 里跑**
-   ``motion-generation`` 是那个 venv 的 console script，且需要
-   ``PYTHONPATH`` 含子模块。这里用 ``bash -lc`` 重新进一个 shell，
-   先 source venv 再执行 —— 不要试图在 sdg 的 python 进程里 import。
-
-4. **用子进程而不是同进程**
-   编排会长时间阻塞（跑完整个 task_queue，几分钟），且自己装 SIGINT
-   处理器。放子进程里，sdg 侧仍能正常响应 status/stop；用户 Ctrl+C
-   也只是中断编排，不会连累 Isaac。
-
-调用方式（实测可用的那一条）
-============================
-::
-
-    cd ~/lerobot_ros2
-    source .venv/bin/activate
-    motion-generation --robot unitree_g1d --task-key pick_tube_full \\
-        --scene default --no-reset --no-ensure-ros2-stack
-
-``--workspace`` 默认取当前目录（``resolve_workspace_dir(None)`` = cwd），
-所以在 lerobot_ros2 根目录执行即可。
+SDG 与编排分别维护采集配置和动作任务，通过 DEFAULT_MAP 或同名规则关联。
+定位包含目标 robot.yaml 的 workspace，并显式传入 --workspace。
+固定使用 --no-reset 保留当前场景/随机化结果，使用 --no-ensure-ros2-stack
+复用已经在 Isaac 内运行的控制器。编排运行在 lerobot_ros2 的环境中，
+不导入到 SDG/Isaac 的 Python 进程；中断编排不等同于停止采集。
 """
 
 from __future__ import annotations
@@ -250,7 +208,7 @@ def run_motion(
     background: bool = False,
     log_path: str = "",
 ) -> int:
-    """起编排。background=True 时阻塞到跑完；background=True 时立即返回。
+    """起编排。background=False 时阻塞到跑完；background=True 时立即返回。
 
     Returns:
         进程退出码（前台模式）；后台模式返回 0（启动成功）。

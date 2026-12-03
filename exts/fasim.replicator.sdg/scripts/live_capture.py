@@ -776,8 +776,10 @@ def arm_capture(
 
         obj_lbl = str(done_cfg.get("object") or "test_tube")
         rack_lbl = str(done_cfg.get("rack") or "test_tube_rack")
+        # _S 直到下面才提交本轮资源；此处必须验证本轮 obj_views，
+        # 否则冷启动禁用检测，换任务时还可能误用上一轮的物体集合。
         missing = [lbl for lbl in (obj_lbl, rack_lbl)
-                   if lbl not in _S.get("obj_views", {})]
+                   if lbl not in obj_views]
         if missing:
             _log(f"WARN done_when 需要的物体 {missing} 不在 tracked_prims 里 —— "
                  f"完成检测已禁用（可选: {sorted(obj_views)}）")
