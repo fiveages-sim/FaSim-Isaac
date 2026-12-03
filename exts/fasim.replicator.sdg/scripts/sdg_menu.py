@@ -323,9 +323,11 @@ def pick_session(
     Returns:
         选中的路径；用户选「返回」或没有候选时返回 ``None``。
     """
-    with_ep = need_episode
+    from fasim.replicator.sdg import batches
+    batch = batches.active(robot, task)
     sessions = runtime.list_sessions(robot=robot or None, task=task or None,
-                                     with_episode_only=with_ep, limit=40)
+                                     with_episode_only=need_episode, limit=100000 if batch else 40,
+                                     search_root=batch / 'raw' if batch else None)
     last = state.get("last_session", "")
 
     def _desc(s: dict) -> str:
@@ -433,6 +435,8 @@ def show_context(robot: str, task: str) -> None:
         spec = load_robot_config(robot)
         print(f"  {DIM}articulation{DIM}: {spec.articulation_prim}")
         print(f"  相机/物体等任务配置: {CONFIG_ROOT / robot / 'tasks' / (task + '.yaml')}")
+        cfg = load_task_config(robot, task)
+        print(f"  项目编排绑定: {cfg.motion}")
     except Exception as exc:  # noqa: BLE001
         print(f"  {_c(f'配置有误: {exc}', RED)}")
 
@@ -466,7 +470,7 @@ def _do_capture_with_preset(robot: str, task: str, name: str,
 
 def _default_out(robot: str, task: str) -> str:
     try:
-        return str(runtime.data_root() / robot / task)
+        return str(runtime.session_root(robot, task))
     except Exception:  # noqa: BLE001
         return str(Path.home() / "fasim_data" / robot / task)
 
@@ -478,6 +482,24 @@ def menu_capture(robot: str, task: str, state: dict) -> None:
     保证多批次数据格式对齐。不选预设才逐项手选（保留给回放/针对性采集）。
     """
     print(f"\n{_c('=== 采集 ===', BOLD)}")
+    from fasim.replicator.sdg import batches
+    batch = batches.active(robot, task)
+    if batch and ask_yes("使用本批次采集参数", True):
+        settings = json.loads((batch / 'batch.json').read_text())['settings']
+        preset = settings.get('capture', {})
+        what = preset.get('what', ['camera', 'joint', 'ee', 'object'])
+        if isinstance(what, list):
+            what = ','.join(what)
+        out = ask("原始数据输出目录", str(runtime.next_run_dir(robot, task)))
+        args = ['capture', '--robot', robot, '--task', task, '--out', out,
+                '--what', what, '--camera', settings.get('camera', 'all'),
+                '--every', str(settings['every']), '--depth' if preset.get('depth', True) else '--no-depth']
+        for key in ('width', 'height'):
+            if key in preset:
+                args += ['--'+key, str(preset[key])]
+        run([str(SDG_SH)] + args)
+        return
+
 
     try:
         task_cfg = load_task_config(robot, task)
@@ -615,11 +637,18 @@ def menu_tools(robot: str, task: str, state: dict) -> None:
             return
 
         if tool == "export":
-            sess = pick_session(state, robot, task, need_episode=False, kind="会话")
+            from fasim.replicator.sdg import batches
+            batch = batches.active(robot, task)
+            scope = pick("导出范围", [("one", "选择一轮"), ("batch", "当前批次全部会话（逐轮核对后确认）")], allow_back=True) if batch else "one"
+            if scope == BACK:
+                continue
+            sess = batch / 'raw' if scope == 'batch' else pick_session(state, robot, task, need_episode=False, kind="会话")
             if sess is None:
                 continue
-            out = ask("输出目录（回车=默认 ~/lerobot_datasets/<会话名>）", "")
-            args = ["export", str(sess)]
+            from fasim.replicator.sdg.batches import export_root
+            out = ask("LeRobot 输出目录", str(export_root(sess.name)))
+            action = pick("训练 action 语义（须与策略配置一致）", [(x,x) for x in ('absolute', 'delta', 'ee_delta', 'ee_absolute', 'ee_absolute_gripper')])
+            args = ["export", str(sess), "--robot-type", robot, "--action-space", action]
             if out:
                 args += ["--out", out]
             if ask_yes("输出目录已存在时覆盖", False):
@@ -679,7 +708,7 @@ def menu_tools(robot: str, task: str, state: dict) -> None:
         elif tool == "diag":
             run([str(SDG_SH), "diag", str(target)])
         elif tool == "trim":
-            run([str(SDG_SH), "trim", str(target)])
+            run([str(SDG_SH), "trim", str(sess), "--write"])
         elif tool == "info":
             run([str(SDG_SH), "info", str(sess)])
 
@@ -773,7 +802,11 @@ def menu_auto(robot: str, task: str, state: dict) -> None:
     else:
         print(f"  {_c('随机化      未配置（每轮物体位置不变）', YELLOW)}")
 
-    rounds = prompt_positive_int("跑几轮", default=1, min_value=1)
+    from fasim.replicator.sdg import batches
+    batch = batches.active(robot, task)
+    settings = json.loads((batch / 'batch.json').read_text())['settings'] if batch else {}
+    print(f"  本轮原始数据: {runtime.session_root(robot, task)}")
+    rounds = prompt_positive_int("跑几轮", default=settings.get('rounds', 1), min_value=1)
     head = 2.0
     tail = 1.5
     ans = input(f"{DIM}  裁剪参数：开头留几秒 home [{head}] / 结尾留几秒 [{tail}]（回车用默认）: {NC}").strip()
@@ -796,9 +829,16 @@ def menu_auto(robot: str, task: str, state: dict) -> None:
         robot_key=robot,
         task_key=task,
         rounds=rounds,
+        every=settings.get("every", 10),
+        camera=settings.get("camera", "all"),
         head_sec=head,
         tail_sec=tail,
     )
+    batches.organize()
+    if batch:
+        import datetime
+        log = batch / ('collection_' + datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '.json')
+        log.write_text(json.dumps(dict(rounds=rounds, head=head, tail=tail, results=results), ensure_ascii=False, indent=2, default=str))
     ok_n = sum(1 for r in results if r.get("ok"))
     print()
     if ok_n == len(results):
@@ -1057,7 +1097,30 @@ def menu_selfcheck(robot: str, task: str, state: dict) -> None:
 # ---------------------------------------------------------------- 主循环
 
 
+def menu_batch(robot, task, state):
+    import batch_menu
+    while True:
+        try:
+            batch_menu.choose(sys.modules[__name__], robot, task, state)
+            return
+        except (ValueError, OSError) as exc:
+            _log(f"批次选择失败: {exc}；请重新选择")
+
+
+def menu_advanced(robot, task, state):
+    import batch_menu
+    batch_menu.advanced(sys.modules[__name__], robot, task, state)
+
+
+def menu_paths(robot, task, state):
+    import batch_menu
+    batch_menu.paths(sys.modules[__name__], robot, task, state)
+
+
 FUNCS = [
+    ("batch", "新建 / 切换数据批次", menu_batch),
+    ("paths", "配置本机数据根 / socket / 编排仓库路径", menu_paths),
+    ("advanced", "全部命令与参数（含 FK、导出验收、性能、回放控制）", menu_advanced),
     ("auto", "一键数采（随机化→采集→编排→裁剪→打包）", menu_auto),
     ("capture", "采集", menu_capture),
     ("status", "查看采集进度", None),
@@ -1130,7 +1193,7 @@ def main() -> int:
     print(_c("\n" + "=" * 62, CYAN))
     print(_c("  FaSim 合成数据采集 (sdg)", BOLD))
     print(_c("=" * 62, CYAN))
-    env = print_env_banner()
+    # 机器人与任务选择保持首入口；环境诊断在主菜单按需执行。
 
     robot = state.get("robot")
     task = state.get("task")
@@ -1146,10 +1209,12 @@ def main() -> int:
         print(f"{DIM}  上次用过 {robot} / {task}（回车沿用）{NC}")
     robot, task = choose_context(state)
     show_context(robot, task)
+    menu_batch(robot, task, state)
 
     while True:
         print()
         print(_c("─" * 62, DIM))
+        print("批次: " + state.get("batch", "旧数据模式"))
         print(_c(f"上下文: {robot} / {task or '（无任务）'}", GREEN))
         hint = {
             "status": "查看采集进度",
@@ -1170,6 +1235,7 @@ def main() -> int:
         if choice == "context":
             robot, task = choose_context(state)
             show_context(robot, task)
+            menu_batch(robot, task, state)
             continue
         if choice == "status":
             r = run([str(SDG_SH), "status"])

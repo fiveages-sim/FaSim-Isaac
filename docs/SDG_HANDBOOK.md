@@ -286,13 +286,21 @@ G1D 当前为 32 DOF。末端实测读动态父刚体加 TCP 偏移，不能拿�
 
 `joint_pos` 是实测观测，`joint_pos_cmd` 是驱动目标；EE action 来自指令关节的 FK。planning URDF 要与本轮运控一致。`auto` 查找临时目录时可能遇到多个旧缓存，必要时显式指定当前 URDF 并与数据一起留档。
 
-统一输出根：示例 YAML 的 `output.dir` 留空，自动使用 `FASIM_SDG_DATA`，未设置时使用当前用户的 `~/fasim_data`。显式填写 YAML 路径时，它优先于环境变量，必须与采集数据根保持一致。启动 Isaac 和 SDG 的两个终端都设置相同值：
+日常使用推荐直接启动 `./exts/fasim.replicator.sdg/scripts/sdg.sh`，依次选择机器人、任务、新建或选择批次。新采集组织为 `<数据根>/<机器人>/<任务>/<批次>/{raw,npz,lerobot}`；批次保存采集预设和配置快照，采集前可快速调整输出根和轮数。旧数据保留原目录。完整操作和两轮验收步骤见 [SDG 交互菜单与批次验收](SDG_INTERACTIVE_BATCHES.md)。下面的环境变量用于配置本机默认根目录，不必每采一批都修改。
+
+统一输出根：示例 YAML 的 `output.dir` 留空，自动使用 `FASIM_SDG_DATA`，未设置时使用当前用户的 `~/fasim_data`。显式填写 YAML 路径时，它优先于环境变量，必须与采集数据根保持一致。推荐在仓库根目录保存一次本机配置：
 
 ```bash
-export FASIM_SDG_DATA="$HOME/fasim_data"
+./exts/fasim.replicator.sdg/scripts/sdg.sh configure \
+  --data-root "$HOME/fasim_data" \
+  --runtime-dir "$HOME/fasim_data/.runtime" \
+  --lerobot-repo "$HOME/lerobot_ros2"
+./exts/fasim.replicator.sdg/scripts/sdg.sh configure --show
 ```
 
-默认 socket 为该根下的 `.runtime/capture.sock`。若自定义 `FASIM_SDG_RUNTIME`，两端也要一致。
+配置保存在忽略提交的 `config/sdg.local.json`，`run.sh` 和正式 `sdg.sh` 都会读取；不创建或移动采集数据。更换测试目录时只需再次指定 `--data-root`。保存后重启 Isaac，重新调用 SDG 即可。已有终端环境变量优先；旧的 `config/fa_sim.local.conf` 若还有这三个变量的赋值，请移除，避免 Isaac 启动时再次覆盖共享配置。单独从桌面启动 Isaac 不会执行 `run.sh`，仍需自行传入相同环境变量。
+
+`--show` 显示当前终端的配置，不代表已启动 Isaac 的环境；用 `doctor` 检查实际连接。未配置 runtime 时默认使用数据根下的 `.runtime`。不同 Isaac 实例应使用不同 runtime 目录。
 
 `done_when` 当前是插管几何判据，不是通用表达式：
 

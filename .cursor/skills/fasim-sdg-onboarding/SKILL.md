@@ -59,3 +59,13 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 已有同机、同配置的有效验收可复用；目标只到 B 就不擅自开始批量采集、训练或实机控制。没有启动 Isaac 就标“静态／离线验证，运行验收待做”。
 
 交付时给出修改文件、实际检查及结果、未完成运行验收、下一条可复制命令。只做诊断时给下一步建议，不修改源码。默认不提交、不推送；远端文档写入另以用户授权为准。
+
+### 本机路径与迁移后复检
+
+正式入口 `exts/fasim.replicator.sdg/scripts/sdg.sh configure --show` 可问诊已保存路径；使用 `configure --data-root DIR --runtime-dir DIR --lerobot-repo DIR` 保存到忽略提交的 `config/sdg.local.json`，由 `run.sh` 和 SDG CLI 共同读取。先核对当前环境变量和 `config/fa_sim.local.conf` 的旧覆盖，再修改；保存不移动数据，Isaac 需重启。无需依赖本机调试工具 `tools/sdg-local-test.sh`。
+
+迁移后的具体数据验收和机器人能力对照见仓库 `docs/SDG_POST_MIGRATION_CHECK_20261203.md`，属于附加检查记录，不代替部署主线。原始相机/关节/物体/末端字段与 FK 指令应分别验收；不能把 task_completed 或有限数值等同于任务成功、视觉质量或策略成功率。
+
+### 交互批次
+
+用户希望手动操作时，优先引导正式 sdg.sh 的“机器人 → 任务 → 批次”，不要要求重复导出环境变量。任务注册仍为 configs/<robot>/tasks/<task>.yaml，motion 字段绑定项目，capture_presets 提供统一参数。批次内部按 raw/npz/lerobot 分流；批次配置是默认值，实际采集参数检查 session.json。旧数据不迁移。操作与离线验收边界见仓库 docs/SDG_INTERACTIVE_BATCHES.md。全部命令菜单从 argparse 定义生成，诊断、回放控制等不必另记命令；不能把入口存在写成在线测试通过。归档 NPZ 使用相对链接兼容旧会话，搬运时保留整个批次结构。

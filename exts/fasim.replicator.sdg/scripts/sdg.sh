@@ -21,6 +21,13 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+if [ "${1:-}" = "configure" ]; then
+    shift
+    exec python3 "${SCRIPT_DIR}/local_paths.py" "$@"
+fi
+_SDG_PATHS="$(python3 "${SCRIPT_DIR}/local_paths.py" --shell)" || exit 1
+eval "$_SDG_PATHS"
+unset _SDG_PATHS
 ISAACSIM_DIR="${ISAACSIM_DIR:-${HOME}/isaacsim}"
 ISAAC_PY="${ISAACSIM_DIR}/python.sh"
 
@@ -39,6 +46,8 @@ usage() {
   采集 / 查看进度 / 结束采集 / 数据工具 / 回放 / 自检 / 切换机器人任务
 
 子命令（参数化）:
+  configure   保存本机路径：--data-root DIR --runtime-dir DIR --lerobot-repo DIR
+              --show 查看配置及当前终端的有效覆盖
 采集控制（不需要 Isaac python，直接跟运行中的仿真对话）:
   capture     开始采集（不指定参数则交互）
               --robot <key> --task <key> --what camera,joint,ee,object

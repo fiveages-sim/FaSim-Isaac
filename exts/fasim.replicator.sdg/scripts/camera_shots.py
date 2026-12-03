@@ -295,7 +295,7 @@ def check_frames(files: list[Path], camera: str) -> dict:
 # ---------------------------------------------------------------- 入口
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser():
     ap = argparse.ArgumentParser(
         prog="shots",
         description="把采集会话的相机帧拼成联络图，人工检查 RGB 是否正常",
@@ -311,7 +311,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--start", type=float, default=0.0, help="起始时间（秒）")
     ap.add_argument("--end", type=float, default=0.0, help="结束时间（秒）；0=到末尾")
     ap.add_argument("--gap", type=int, default=2, help="间距像素")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
 
     session = Path(args.session).expanduser().resolve()
     try:

@@ -81,7 +81,7 @@ def default_session_dir(robot: str, task: str, name: str = "") -> Path:
     import datetime
 
     stamp = name.strip() or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    return data_root() / robot / task / stamp
+    return session_root(robot, task) / stamp
 
 
 def next_run_dir(robot: str, task: str, width: int = 3) -> Path:
@@ -100,7 +100,7 @@ def next_run_dir(robot: str, task: str, width: int = 3) -> Path:
     Args:
         width: 序号补零位数（3 → run_001 .. run_999）。
     """
-    base = data_root() / robot / task
+    base = session_root(robot, task)
     existing: set[int] = set()
     try:
         for p in base.iterdir():
@@ -127,6 +127,7 @@ def list_sessions(
     *,
     with_episode_only: bool = False,
     limit: int = 50,
+    search_root: Path | None = None,
 ) -> list[dict]:
     """扫描数据根目录下的采集会话，供交互菜单/CLI **列表选择**。
 
@@ -157,7 +158,7 @@ def list_sessions(
     """
     import json
 
-    root = data_root()
+    root = search_root if search_root is not None else data_root()
     if not root.is_dir():
         return []
 
@@ -201,3 +202,9 @@ def list_sessions(
 
     out.sort(key=lambda d: -d["mtime"])
     return out[:limit]
+
+
+def session_root(robot: str, task: str) -> Path:
+    from . import batches
+    batch = batches.active(robot, task)
+    return batch / "raw" if batch else data_root() / robot / task

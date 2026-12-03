@@ -95,6 +95,10 @@ if [ ! -f "$FA_SIM_CONFIG" ]; then
     print_error "找不到配置文件: $FA_SIM_CONFIG"
     exit 1
 fi
+# CLI 与 Isaac 共用本机 SDG 路径；已有环境变量优先。
+_SDG_PATHS="$(python3 "${SCRIPT_DIR}/exts/fasim.replicator.sdg/scripts/local_paths.py" --shell)" || exit 1
+eval "$_SDG_PATHS"
+unset _SDG_PATHS
 # shellcheck source=config/fa_sim.conf
 source "$FA_SIM_CONFIG"
 if [ -f "$FA_SIM_LOCAL_CONFIG" ]; then

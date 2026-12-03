@@ -51,3 +51,7 @@ environment/labutopia-usd/LabUtopia/
 # Local SDG regression runs (not deployment inputs)
 /log/
 /tools/sdg-local-test.sh
+
+# Shared machine-local SDG paths
+/config/sdg.local.json
+/config/sdg.local.json.tmp

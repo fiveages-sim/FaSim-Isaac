@@ -1292,9 +1292,11 @@ def cmd_export(args: argparse.Namespace) -> int:
         out = Path(args.out).expanduser()
     elif batch:
         stem = root.name if root.is_dir() else sessions[0].parent.name
-        out = Path.home() / "lerobot_datasets" / f"{stem}_{len(sessions)}eps"
+        from fasim.replicator.sdg.batches import export_root
+        out = export_root(f"{stem}_{len(sessions)}eps")
     else:
-        out = Path.home() / "lerobot_datasets" / sessions[0].name
+        from fasim.replicator.sdg.batches import export_root
+        out = export_root(sessions[0].name)
 
     if batch:
         _log(f"批量导出：{len(sessions)} 个会话 → 一个数据集（{len(sessions)} episode）")
@@ -2357,7 +2359,7 @@ def _default_task(robot: str) -> str:
         return ""
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser():
     ap = argparse.ArgumentParser(
         prog="sdg.sh",
         description="FaSim 合成数据采集（层2.5 旁路采集 + 层2 离线渲染）",
@@ -2670,11 +2672,21 @@ def main(argv: list[str] | None = None) -> int:
     dr.add_argument("--urdf", default="", help="planning URDF；默认自动找")
     dr.set_defaults(func=cmd_diag_replay)
 
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_parser()
     args = ap.parse_args(argv)
     if not getattr(args, "func", None):
         ap.print_help()
         return 0
-    return args.func(args)
+    try:
+        return args.func(args)
+    finally:
+        from fasim.replicator.sdg.batches import organize
+        if args.cmd in ("pack", "trim", "auto"):
+            organize()
 
 
 if __name__ == "__main__":

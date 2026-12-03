@@ -230,6 +230,19 @@ def start_capture(robot_key: str, task_key: str, out_dir: str, every: int = 10,
         "record_ee": True,
         "record_objects": True,
     }
+    from . import batches
+    batch = batches.active(robot_key, task_key)
+    if batch:
+        preset = json.loads((batch / 'batch.json').read_text())['settings'].get('capture', {})
+        for key in ('width', 'height', 'depth'):
+            if key in preset:
+                req[key] = preset[key]
+        what = preset.get('what', ['camera', 'joint', 'ee', 'object'])
+        if isinstance(what, str):
+            what = what.split(',')
+        req.update(record_joints='joint' in what, record_ee='ee' in what, record_objects='object' in what)
+        if 'camera' not in what:
+            req['camera'] = ''
     resp = _request(req, timeout=DEFAULT_TIMEOUT_START)
     if not resp.get("ok"):
         _log(f"   ERROR 开始采集失败: {resp.get('error')}")
@@ -355,7 +368,8 @@ def export_to_lerobot(
         out = Path(out_root).expanduser()
     else:
         # 用会话名做数据集名（每个 run 一个独立数据集）
-        out = Path.home() / "lerobot_datasets" / sess.name
+        from .batches import export_root
+        out = export_root(sess.name)
 
     try:
         res = ex.export_session(
@@ -509,7 +523,8 @@ def export_rounds_as_one_dataset(
     if not sessions:
         return {"ok": False, "error": "没有可导出的会话（frames 都不存在）"}
 
-    out = Path.home() / "lerobot_datasets" / dataset_name
+    from .batches import export_root
+    out = export_root(dataset_name)
 
     # 参数一致性守门：不一致时无法合成一个合法数据集
     if len(sessions) > 1:
