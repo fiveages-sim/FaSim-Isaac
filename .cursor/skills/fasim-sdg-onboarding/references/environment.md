@@ -1,6 +1,6 @@
 # 环境盘点与补齐
 
-已有仓库先检查，不重新 clone。下面的分支是 2026-12-01 SDG 开发基线，不是永久要求；若能力已经合入 main，应使用包含所需实现且与资产兼容的提交。
+已有仓库先检查，不重新 clone。下面的分支是 2026-12-03 文档归档时的 SDG 开发分支，不是永久要求；若能力已经合入 main，应使用包含所需实现且与资产兼容的提交。
 
 | 仓库 | 当时的开发分支 | 要检查的能力 |
 |---|---|---|
@@ -17,7 +17,8 @@
 
 先看盘点脚本输出，再检查本地覆盖：
 
-- FaSim：`config/fa_sim.local.conf`，未配置的值回落到 `config/fa_sim.conf`。
+- FaSim 启动：`config/fa_sim.local.conf`，未配置的值回落到 `config/fa_sim.conf`。SDG 共享路径：`config/sdg.local.json`（忽略提交），用菜单或 configure 设置；环境变量优先，启动配置中的旧赋值也可能覆盖它。
+- 精确 SHA 与未交付的本机改动见 handbook 第 1 节；父仓 push 不会自动交付子模块／独立策略仓库的修改。
 - lerobot_ros2：`.fa-env.toml` 和 `.fa-env.local.toml`；后者可能覆盖前者的 ROS 工作空间。
 - `run.sh --help`、`run.sh --list-kit-profiles`、`init.sh --help` 和 `sdg.sh --help` 是当前分支的 CLI 真源。
 - ROS 2 Jazzy/Python 3.12 是这套参考部署环境；Isaac SDG 使用 6.2.0 及以上，升级版本必须复测扩展。参考机器实际为 6.2.0-rc.14，不能把它写成所有 6.x 均验证。

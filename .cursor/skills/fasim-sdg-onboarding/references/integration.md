@@ -10,7 +10,7 @@
 - 用同事现有调试工具或 fa-py-libraries 的 Viser 逐项验证：HOLD、HOME 完成、关节运动、左右末端、夹爪、支持的底盘解锁功能。Viser 也需 source 同一运控 workspace。
 - HOME 通常是异步插值，不能刚进入 HOME 就切 HOLD。等实际到位，再进入下一阶段。
 
-G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试管任务会主动锁底盘。G1 参考：`/World/G1/G1_Lower/pelvis`，手臂控制 `isaac_waist`，腿腰不由该 OCS2 手臂控制器驱动；另需站立脚本和策略 runner。G1 场景行为脚本可能含本机绝对路径，需替换并验证模型文件。不要向 G1 照抄 G1D 的 BASE_LOCK/WBC 命令。
+G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试管任务会主动锁底盘。G1 参考：`/World/G1/G1_Lower/pelvis`，手臂控制 `isaac_waist`，腿腰不由该 OCS2 手臂控制器驱动；另需站立脚本和策略 runner。当前 G1 场景采用到同级 robot-policy-deployment 的相对脚本绑定，先检查目录布局与模型文件；只有布局不同才调整路径。不要向 G1 照抄 G1D 的 BASE_LOCK/WBC 命令。
 
 ## SDG 配置
 
@@ -26,7 +26,7 @@ G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试�
 
 `expected_dof_count` 是仿真 articulation 的 DOF 数，不是 `/joint_states` 的子集大小。相机/物体标识影响打包和训练字段，不能中途随意改名。
 
-当前 live 数据根来自 `FASIM_SDG_DATA`（默认 `~/fasim_data`），控制 socket 位于其 `.runtime` 下；若设 `FASIM_SDG_RUNTIME`，两边也要一致。Isaac 与 CLI 使用相同设置。交付示例的任务 `output.dir` 留空，随 `FASIM_SDG_DATA` 解析，离线 recorder 与初态快照也使用该根目录。显式 YAML 路径优先，跨机器需要核对。
+当前 live 数据根来自 `FASIM_SDG_DATA`（默认 `~/fasim_data`），控制 socket 位于其 `.runtime` 下；若设 `FASIM_SDG_RUNTIME`，两边也要一致。Isaac 与 CLI 使用相同设置。交付示例的任务 `output.dir` 留空；它影响离线 recorder 和初态快照。live 会话按所选批次／显式 --out 或默认 run 分配规则输出，不能用 YAML 的 output.dir 统一覆盖所有入口。跨机器核对实际会话路径和快照路径。
 
 `done_when` 当前按世界 xy/z 和物体 +Z 倾角判定，不适用于任意倾斜插孔或其他任务。缺物体姿态时实现会跳过倾角检查；采集配置必须包含该数据。首次成功会锁存，还要人工检查后续归位没有破坏结果。以成功、悬空对齐、错孔/旁落、倾倒样本分别验证，不能只用成功样本标定阈值。
 
@@ -72,7 +72,7 @@ motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sino
 
 ## 采集质检：验收 C
 
-按以下顺序，命令选项先核对当前 `sdg.sh <command> --help`：
+环境已配置时优先交付 [菜单流程](interactive.md)，以下 CLI 顺序用于脚本化或隔离故障。命令选项先核对当前 `sdg.sh <command> --help`：
 
 1. 场景处于干净初始状态，保存并验证随机化快照；小范围随机化后确认物体落稳、无穿透、可达。
 2. `capture --preset smoke` → `status` → `stop`。先确认头相机和关节数据。smoke 不包含完整末端/物体，不能拿它验收任务成功。

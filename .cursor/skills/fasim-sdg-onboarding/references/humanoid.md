@@ -15,8 +15,8 @@
 ## 资产和操作
 
 - G1 articulation：`/World/G1/G1_Lower/pelvis`；SDG DOF 33。不要套用 G1D 根和 32 DOF。
-- `/World` 保留 `OmniScriptingAPI`，`omni:scripting:scripts` 绑定本机 `src/g1_policy_deployment/isaac_sim/g1_sim_controller.py`；启用 `omni.behavior.scripting.core`。
-- 换电脑先改 USD 脚本路径；换机器人根需检查脚本 `ROOT`（当前尚未配置化）。不通过盲改关节增益解决路径问题。
+- `/World` 保留 `OmniScriptingAPI`，`omni:scripting:scripts` 相对绑定同级策略仓库的 `src/g1_policy_deployment/isaac_sim/g1_sim_controller.py`；启用 `omni.behavior.scripting.core`。
+- 换电脑先保持下述同级目录布局并验证脚本可加载，布局变化才改 USD 绑定；换机器人根需检查脚本 `ROOT`（当前尚未配置化）。不通过盲改关节增益解决路径问题。
 - Stop 打开场景 → `SIM CONTROLLER WAITING` → 启动一个 runner → 首条有效命令自动 Play → 站稳后验双臂／夹爪 → SDG。
 
 ```bash
@@ -36,7 +36,7 @@ G1 已验证到编排／采集；不能把 G1D 的 ACT 成功记录套给它。�
 
 ## 最小采集验收
 
-先按采集参考设置独立数据根，任务 YAML 的 `output.dir` 保持留空，并确认当前 Isaac 的 runtime/socket。在另一个终端运行正式入口，不使用 G1D 本机调试包装脚本：
+先在菜单新建独立批次（CLI 单独运行需显式指定批次），任务 YAML 的 `output.dir` 保持留空，并确认当前 Isaac 的 runtime/socket。在另一个终端运行正式入口，不使用 G1D 本机调试包装脚本：
 
 ```bash
 cd ~/FaSim-Isaac
@@ -46,7 +46,7 @@ cd ~/FaSim-Isaac
   --rounds 1 --every 10 --camera all --no-export
 ```
 
-分别报告站立运行、动作执行、采集完整、任务几何成功四项。此次目标允许最后一项失败，不允许卡住或伪造成功标签。最新本机证据见仓库 `docs/G1_SDG_RETEST_20261202.md`，属于可选补充，不改变部署主线。
+分别报告站立运行、动作执行、采集完整、任务几何成功四项。此次目标允许最后一项失败，不允许卡住或伪造成功标签。基础运行证据见仓库 `docs/G1_SDG_RETEST_20261202.md`；后续 [倾斜与 TF 审计](../../../../docs/G1_EE_FRAME_AUDIT_20261203.md) 发现时间轴偏移和世界目标一次转换问题，尚未修复，排障时优先检查。物理视图失效导致的 runner 中断也不能写成已经根治。相关方案见 [后续开发](../../../../docs/SDG_NEXT_DEVELOPMENT.md)，属于附加模块，不改变部署主线。
 
 ## 新电脑的仓库位置
 

@@ -12,7 +12,7 @@
 
 ## G1D 基准（用于对照，不用于覆盖新任务）
 
-`~/lerobot_datasets/g1d_tube_v2`：v3.0，131 episodes，83,420 帧，20 fps，32 维 state，16 维双臂 EE 绝对位姿＋夹爪 action，三相机 640×480。
+本机已归档到 `~/fasim_data/unitree_g1d/sinopec_test_tube/archive_g1d_tube_v2_80k/lerobot/g1d_tube_v2`，原 `~/lerobot_datasets/g1d_tube_v2` 为兼容链接。新机器须另行传输该数据集与 checkpoint；拉代码不会获得它们。基准：v3.0，131 episodes，83,420 帧，20 fps，32 维 state，16 维双臂 EE 绝对位姿＋夹爪 action，三相机 640×480。
 
 `~/act_runs/g1d_tube_v2_80k/checkpoints/last` 指向 `080000`。训练配置 batch 8、workers 4、chunk 100、n_action_steps 1、seed 1000、PyAV；历史成功推理覆盖 n_action_steps 100、20 Hz、wall clock。100 步约 5 秒才更新一次策略观测，不得表述为每帧重新预测。
 
@@ -40,7 +40,9 @@ cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
   --rounds 2 --every 10 --camera all --no-export
 ```
 
-auto 的成功以 SDG `stop_reason=task_completed` 为准，显式失败不会导出；历史手工数据还需人工筛。导出任务根会包含所有批次，不只本次两条。`--no-export` 保留原始帧；不要让自动导出清理帧后才补做质检。
+上面保留无批次 CLI 例子；要写当前菜单批次，先显式设置 FASIM_SDG_BATCH（见 handbook），或直接使用菜单一键数采。菜单选择不会传播到另一个 shell。
+
+auto 的成功以 SDG `stop_reason=task_completed` 为准，显式失败不会导出；历史手工数据还需人工筛。导出任务根会包含多个批次；新流程只选当前批次 raw 或经筛选的会话。`--no-export` 保留原始帧；不要让自动导出清理帧后才补做质检。
 
 用户要求仿真推理且当前 scene／ROS 相机／控制器已验收，输出下面命令。它会实际驱动仿真，不作为环境问诊自动执行：
 
@@ -61,6 +63,6 @@ python inference.py --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Si
 
 ## 输出隔离与附加排障
 
-正式入口始终是扩展的 `scripts/sdg.sh`。auto 从任务 YAML 的 output.dir 取输出目录，先设置数据根并 dry-run 验证，不通过改task_key隔离数据。首轮保留原始帧（--no-export）。
+正式入口始终是扩展的 `scripts/sdg.sh`。auto 用运行时批次／run 分配规则决定会话输出；任务 output.dir 不是 live 全局覆盖。先选批次并 dry-run 核对实际路径，不通过改 task_key 隔离数据。首轮保留原始帧（--no-export）。
 
 历史误判、工具检查、本机包装脚本说明按需读 [调试补充](troubleshooting.md)，不将其中路径和实验命令放进主线步骤。

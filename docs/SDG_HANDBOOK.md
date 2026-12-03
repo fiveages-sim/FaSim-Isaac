@@ -1,10 +1,27 @@
 # SDG 数据平台部署与交接手册
 
-版本：v0.2，2026-12-02。主线：G1D 类轮式人形机器人，从环境配置到 ACT 仿真闭环。
+版本：v1.0，2026-12-03（交互批次版）。主线：G1D 类轮式人形机器人，从环境配置到 ACT 仿真闭环。
 
 本文面向已经有一部分仓库、机器人资产或运控的开发者。先判断缺哪一层，再从对应章节开始。新电脑按第 1—12 节执行；接新机器人重点看第 3—8 节；双足机器人另读第 13 节。已有配置先检查，不要重新安装整套环境。
 
 验证范围必须分清：G1D 的 ACT 采训推闭环有既往成功记录；G1 已完成编排与数据采集，不等于完成策略闭环。本次整理核对了代码、飞书记录和本机数据产物，并做了分项在线复测；各次验证范围见附录，不表示所有机器人或任务都已验收，也未重新训练80k。
+
+## 阅读索引
+
+| 你要做什么 | 查哪一节 |
+|---|---|
+| 新电脑部署／已有环境问诊 | 0—2 |
+| 新机器人资产、description、内部运控 | 3—5 |
+| 注册 SDG 任务、选择机器人／任务／批次 | 6 |
+| 项目级编排配置与一键启动 | 7—8 |
+| 手动采集、一键采集、随机化、质检和回放 | 9 |
+| 批量处理、删除 run／批次 | 9.4 |
+| 导出与检查 LeRobot 数据 | 10 |
+| ACT 训练与仿真推理 | 11—12（独立入口，不在 SDG 菜单内） |
+| 双足站立与控制权 | 13 |
+| 故障、历史实测、待开发方案 | 14 与附录 A |
+
+环境已经通过 skill 验收后，日常从第 6 节的菜单入口开始；不需要每次重跑安装、编译或全部排查命令。各节“交互操作”与原有命令并列，菜单按名称查找，不依赖可能变化的序号。本版只归档已有功能；控制器内部 EE 记录、G1 世界系持续补偿尚未实现。
 
 ## 0. 先确定目标和当前状态
 
@@ -49,17 +66,19 @@ git clone -b main git@github.com:fiveages-sim/fa-py-libraries.git
 
 | 仓库／目录 | 配套分支 | 本机基线 SHA（缩写） |
 |---|---|---|
-| FaSim-Isaac | `feature/ros2-control-node` | `26c5fc832a03`，另有本次未提交修改 |
-| FaSim 的 `robots` | `feature/fix-newton` | `560990b9e4ea` |
-| `environment/fa-project-usd` | `feature/sinopec-test-tube-picking` | `e0845675c7a2` |
-| lerobot_ros2 | `feature/uv` | `d9fdfcf9715e`，另有本次未提交修改 |
+| FaSim-Isaac | `feature/ros2-control-node` | `38fcecf71330`（本版文档提交前的功能基线） |
+| FaSim 的 `robots` | `feature/fix-newton` | `73e7f49e3f9b`，仍有本地子模块差异 |
+| `environment/fa-project-usd` | `feature/sinopec-test-tube-picking` | `1b9ef358b128` |
+| lerobot_ros2 | `feature/uv` | `49878618c5ef` |
 | ros2_ws | `main` | `9723c3692c14` |
-| `src/arms_ros2_control` | `main` | `90c1c56e0658` |
+| `src/arms_ros2_control` | `main` | `b57d16730f99`，有本地差异 |
 | `src/ocs2_ros2` | `ros2` | `c6dd39476e29` |
-| `src/robot-descriptions` | `feature/agilex` | `54ac68178f00` |
+| `src/robot-descriptions` | `feature/agilex` | `ba515d8ad919`，有本地差异 |
 | description 的 `humanoid/Unitree` | `feature/g1-isaac-control` | `c5aff8051fdd` |
-| description 的 `common` | `main` | `058e793a7bc3` |
-| `ocs2_wbc_controller` 嵌套子模块 | `main` | `e261b45de560` |
+| description 的 `common` | `main` | `b0f09ab98691` |
+| `ocs2_wbc_controller` 嵌套子模块 | `main` | `c91239ef642f` |
+
+上表为 2026-12-03 本机快照，不代表这些提交及嵌套改动已经全部推送。Unitree description 的 `c5aff8051fdd` 之上仍有本地改动，ros2_ws 父仓也有差异。交接人应核对实际发布的 SHA／补丁；只 push 两个父仓不能自动发布其他仓库中的修改。
 
 FaSim 用 `bash init.sh` 的“初始化仓库”菜单选择所需资产，包括 `robots`、`environment/fa-project-usd` 和场景引用的环境库。私有项目资产不一定在默认勾选范围内。初始化后，在干净的新目录切换分支：
 
@@ -286,9 +305,9 @@ G1D 当前为 32 DOF。末端实测读动态父刚体加 TCP 偏移，不能拿�
 
 `joint_pos` 是实测观测，`joint_pos_cmd` 是驱动目标；EE action 来自指令关节的 FK。planning URDF 要与本轮运控一致。`auto` 查找临时目录时可能遇到多个旧缓存，必要时显式指定当前 URDF 并与数据一起留档。
 
-日常使用推荐直接启动 `./exts/fasim.replicator.sdg/scripts/sdg.sh`，依次选择机器人、任务、新建或选择批次。新采集组织为 `<数据根>/<机器人>/<任务>/<批次>/{raw,npz,lerobot}`；批次保存采集预设和配置快照，采集前可快速调整输出根和轮数。旧数据保留原目录。完整操作和两轮验收步骤见 [SDG 交互菜单与批次验收](SDG_INTERACTIVE_BATCHES.md)。下面的环境变量用于配置本机默认根目录，不必每采一批都修改。
+日常使用推荐直接启动 `./exts/fasim.replicator.sdg/scripts/sdg.sh`，依次选择机器人、任务、新建或选择批次。新采集组织为 `<数据根>/<机器人>/<任务>/<批次>/{raw,npz,lerobot}`；批次保存采集预设和配置快照，采集前可快速调整输出根和轮数。平台不自动搬运历史数据；本机已按附录记录完成一次显式归档。完整操作和两轮验收步骤见 [SDG 交互菜单与批次验收](SDG_INTERACTIVE_BATCHES.md)。下面的环境变量用于配置本机默认根目录，不必每采一批都修改。
 
-统一输出根：示例 YAML 的 `output.dir` 留空，自动使用 `FASIM_SDG_DATA`，未设置时使用当前用户的 `~/fasim_data`。显式填写 YAML 路径时，它优先于环境变量，必须与采集数据根保持一致。推荐在仓库根目录保存一次本机配置：
+统一输出根：示例 YAML 的 `output.dir` 留空，自动使用 `FASIM_SDG_DATA`，未设置时使用当前用户的 `~/fasim_data`。显式填写 YAML 路径会影响离线输出及随机化快照；新菜单采集的实际会话由批次／显式 --out 决定，不能把 output.dir 当作所有入口的统一覆盖。建议保持留空，分别核对会话路径与快照路径。推荐在仓库根目录保存一次本机配置：
 
 ```bash
 ./exts/fasim.replicator.sdg/scripts/sdg.sh configure \
@@ -321,6 +340,41 @@ done_when:
 正式预设 `act_train` 为 20 fps、640×480、三相机及 joint／ee／object；`smoke` 为基础短样本。200 Hz 场景下 `every=10` 得到仿真时间 20 fps。有效图像更新频率和墙钟速度仍需另查。
 
 **通过标准**：字段和实际 Stage 一致，成功／失败判据经人工校验，数据路径无歧义。
+
+### 6.1 交互入口：选机器人、任务和批次
+
+```bash
+cd ~/FaSim-Isaac
+./exts/fasim.replicator.sdg/scripts/sdg.sh
+```
+
+1. 选择机器人，再选任务；只有一个任务时菜单直接选中并显示。任务来自 `configs/<robot>/tasks/*.yaml`，开发者注册 YAML 后自动出现，不需要改菜单代码。
+2. 核对屏幕上的项目编排绑定。选择 SDG 的 `sinopec_test_tube` 会按 motion 配置找到项目的 `pick_tube_full`，两者名称不同是正常的。
+3. 选择已有批次或“新建批次”。新建时填写统一数据根和批次名，再选采集预设、every 和默认轮数。训练采集选 act_train；只测连接选 smoke。相机等默认参数来自任务 YAML，不从上一次另一任务复制。
+4. 进入主菜单，先看当前机器人／任务／批次，再选操作。采集前换批次用“新建 / 切换数据批次”；改变机器人或任务用“切换机器人/任务”，随后重新选批次。
+
+批次结构为 `<根>/<机器人>/<任务>/<批次>/raw/run_NNN`、`npz/run_NNN`、`lerobot/<数据集>`。batch.json 记录默认参数，config 保存创建时的配置副本；运行仍读取已注册配置，不会从副本冻结重建任务。修改任务配置后建议新建批次。单次真实参数看 session.json。
+
+新建批次时改数据根只改变采集输出，不改当前 Isaac 的 socket，无需因此重启。若要持久修改默认数据根、runtime 或编排仓库，选择“配置本机数据根 / socket / 编排仓库路径”，保存后重启菜单；涉及 Isaac 启动环境时也重启 Isaac。不要在采集进行中切换批次。
+
+### 6.2 主菜单速查
+
+| 菜单名称 | 用途及边界 |
+|---|---|
+| 新建 / 切换数据批次 | 分开不同采集配置或实验；不移动已有数据 |
+| 配置本机数据根 / socket / 编排仓库路径 | 写入本机 sdg.local.json；不是机器人任务注册 |
+| 一键数采 | 随机化、采集、编排、停止、裁剪与打包；快捷入口不自动导出／删原始帧 |
+| 采集 | 只开始录制，可用批次参数或逐项选择；不会自动执行动作 |
+| 查看采集进度 / 结束采集 | 查看采集状态、正常结束并写元数据；不负责结束独立的编排进程 |
+| 一键起编排 | 只预检、前台或后台运行；不会自动开启采集 |
+| 随机化物体位姿 | 初态快照、随机一次／多次、临时范围；不负责启动采集 |
+| 数据工具 | 单轮或批量处理、导出和明确确认后的删除 |
+| 回放（关节/末端） | 驱动仿真重放已打包轨迹；需要对应运控和初态 |
+| 环境自检 | doctor 与机器人配置概览；不自动安装或修复环境 |
+| 全部命令与参数 | 按实际 CLI 参数逐项询问，含 FK、bench、export-check、回放控制、describe/record/render 等；部分路径仍需输入 |
+| 切换机器人/任务 / 退出 | 切换上下文或离开菜单；退出菜单不等于停止所有后台任务 |
+
+“全部命令与参数”采用对应 CLI 的默认行为，**不是**快捷菜单的默认行为。例如高级 auto 默认可能导出并清理帧，首次验收应启用 no-export。record/render/preview 是独立录制／离线回放渲染路径，有各自输入及 Isaac Python 要求，不是每日数采必做项。训练和策略推理仍用第 11—12 节入口。
 
 ## 7. motion-generation 接入：接口、物体和流程
 
@@ -392,6 +446,8 @@ motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sino
 
 **验收 B**：完整任务动作、抓取、交接、插入、归位都正常。编排退出码 0 不等于物理任务成功；当前 composer 曾吞异常返回 0，SDG 以完成判据兼容这个问题。
 
+**交互操作**：主菜单 → 环境自检；再进入“一键起编排” → “只预检”。确认 workspace、机器人和任务对应后，选择“前台运行”观察输出，或“后台运行”并保留日志路径。未开启采集时菜单会确认是否仍执行，做验收 B 可以执行。编排结束不自动恢复物体初态，下次测试先检查现场。
+
 ## 9. SDG 收尾检查与批量采集
 
 ### 9.1 快照、随机化、短样本
@@ -412,6 +468,8 @@ cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
 
 确认试管随初始架正确放置、物体在可达范围、无穿透和弹飞。`smoke` 不包含完整 EE／object 字段，不能用它验证任务成功判据。
 
+**交互操作**：主菜单 → 随机化物体位姿 → 记录初始位姿 → 随机一次。需要验证快照／读写通道时，到“全部命令与参数”选择 randomize，启用 verify-snapshot 或 selftest。临时改随机范围只作用于该次操作，不会写入任务 YAML，也不会自动成为后续一键数采的配置。然后进入“采集”，可拒绝使用当前批次参数并选 smoke；待帧数增长后正常结束。建议 smoke 独立成批，不混入训练批次。
+
 ### 9.2 完整样本与回放
 
 ```bash
@@ -421,7 +479,7 @@ cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
 ./scripts/sdg.sh stop
 ```
 
-记录实际输出的会话路径，再执行以下命令；将示例 `run_XXX` 换成刚采集的目录：
+记录实际输出的会话路径，再执行以下命令；将示例 `run_XXX` 换成刚采集的目录。下面保留旧 CLI 的无批次路径示例；菜单新采集应把 SESSION 设置为 `<批次>/raw/run_NNN`，不是任务根下的 run：
 
 ```bash
 SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
@@ -433,9 +491,13 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
 
 检查三路图像是否及时更新、关节／末端无 NaN、左右夹爪有闭合、物体字段齐全、动作与图像时间对应。用 SDG 菜单回放刚通过质检的数据；回放时不要同时运行编排或策略。CLI 参数看 `live --help`，状态用 `live-status`，结束用 `live-stop`。
 
+**交互操作**：选择 act_train 批次 → 采集 → 使用本批次参数 → 核对 raw 输出 → 一键起编排 → 等收尾 → 结束采集。随后在“数据工具”依次选择 info、pack、shots、diag；需要裁剪时选 trim，它会实际写出文件。处理结果位于 npz/run_NNN，raw 中的相对链接供旧工具继续读取。完整 episode 有 FK 末端指令，裁剪文件不保留所有 EE/base/相机派生字段，不能混同。
+
+“回放（关节/末端）”会列出当前批次已打包会话；选择驱动方式和关节来源。暂停、继续、停止、查询回放进度可从另一终端的“全部命令与参数”选择 live-pause/live-resume/live-stop/live-status。不要同时给机器人发送编排、回放和推理目标。
+
 ### 9.3 批量采集命令
 
-先做 2 轮验收，再扩大到 10 轮。以下自动命令直接使用任务相机配置，显式固定 `every=10`；它不是读取上一次 smoke 预设。
+先做 2 轮验收，再扩大到 10 轮。以下命令使用任务配置，显式固定 `every=10`、camera=all。若启用了批次，还需核对该批次绑定的采集预设；训练批次不要选择 smoke，不能仅靠这两个参数补齐完整采集项。
 
 ```bash
 ./scripts/sdg.sh auto --robot unitree_g1d --task sinopec_test_tube \
@@ -449,6 +511,23 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
 ```
 
 `--dry-run` 仍需 Isaac 扩展在线。`--no-export` 保留完整原始帧，方便先筛选再导出；默认自动导出成功后可能清理部分帧。`--restart-hint-every` 只是提醒，不会自行重启 Isaac。轮数不等于成功轨迹数，检查失败重试、`.capture_failed.json`、完成判据和自动 HOME 收尾。
+
+**交互操作：日常一键采集**
+
+1. 仿真和运控已启动，物体处于可信初态；选择本机器人任务的新批次，核对 act_train、every 和默认轮数。
+2. 主菜单 → 一键数采。核对任务绑定和实际原始数据目录，首次填 2 轮，确认开头／末尾保留时间，再确认开始。
+3. 程序逐轮随机化、采集和编排，结束后裁剪／打包。快捷菜单默认保留全部 raw，不自动导出 LeRobot。自动 HOME 属于任务流程，不等于重置整个场景。
+4. 查看“采集完成”和“任务判定成功”两个结果，再检查每轮 session.json、collection_时间.json 及画面。进入数据工具验收，之后才扩大批次或导出。
+
+批次参数在当前菜单及其子进程生效。另开终端直接运行原有 auto 命令，不会自动继承菜单选择；要操作同一批次，可先显式设 `FASIM_SDG_BATCH` 为已有批次的绝对路径，再核对 robot/task。新批次仍优先通过菜单创建。高级 auto 的参数以它询问的值为准，不自动等同快捷入口的轮数和采样间隔。
+
+### 9.4 批量数据工具与删除
+
+数据工具 → “批量处理 / 多选删除 / 删除整个批次” → 选择 pack、trim、info、shots、diag、fk 或 bench → “当前批次全部”或“多选会话”。先 pack 再做依赖 episode 的检查。每轮分别记录结果，汇总保存在 tools_时间.json；跳过或失败不代表处理成功。
+
+删除选中会话会删除 raw/run_NNN 和对应 npz/run_NNN，要求输入 DELETE；删除整个批次要求输入 DELETE 加批次名，包含导出的 LeRobot 数据。菜单删除会记录编号上限，后续继续递增，不补洞、不重排。直接从文件管理器删除不保证更新编号记录。
+
+不按任务失败自动删数据。删除 raw 不会从已有 LeRobot 数据集剔除该 episode，需要另导出新数据集。历史原始帧已裁剪的会话禁止批量重新 pack/trim，以免覆盖完整产物。无相机的专项诊断样本可能被当前 CLI 通用筛选排除，这不等于 NPZ 损坏；详见附录实测记录，不作为训练批次操作主线。
 
 **验收 C**：随机化、短样本、完整样本、回放、小批量分别通过，且原始帧可追溯。
 
@@ -480,7 +559,7 @@ PY
 
 ### 10.2 先筛选，再导出
 
-任务目录传给 `export` 会收集其中的会话，不只是刚才 10 轮。若有历史批次，先整理成独立待导出目录，或逐条导出；不要混入 smoke、不同相机参数或另一机器人数据。自动过滤会跳过显式失败／损坏会话，但历史手工数据仍要人工检查任务结果。
+任务目录传给 `export` 会收集其中的会话，不只是刚才 10 轮。下面保留历史命令作为参考；现在任务根可能包含多个批次及基准归档，日常请用当前批次的 raw 目录作输入、该批次 lerobot 下的新目录作输出，不直接导出整个任务根。若有历史批次，先整理成独立待导出目录，或逐条导出；不要混入 smoke、不同相机参数或另一机器人数据。自动过滤会跳过显式失败／损坏会话，但历史手工数据仍要人工检查任务结果。
 
 以下目标使用新名字，保留既有 v2 数据集：
 
@@ -504,6 +583,10 @@ env -u PYTHONPATH ./scripts/sdg.sh export-check \
 
 当前 `export-check` 支持 `--video-backend pyav`，默认也为 PyAV，与参考训练一致。本机默认 TorchCodec 曾因与 Torch 的二进制不兼容导致检查失败；这不代表视频文件损坏。
 
+**交互操作**：数据工具 → export → 选择“一轮”或“当前批次全部会话” → 选择 action 语义 → 确认批次 lerobot 下的输出目录。G1D 当前基准选 ee_absolute_gripper，不沿用列表默认的 absolute。不要开启覆盖来复用训练基准目录。整批导出依然要检查实际候选，不替代人工质量筛选。
+
+导出后到“全部命令与参数” → export-check，输入新数据集目录、`.venv-train/bin/python`、pyav 并确认执行。export 读取原始 frames，不自动使用 episode_trimmed；若需要仅训练裁剪片段，必须另核导出实现，不能以裁剪文件存在来推断训练数据已裁剪。菜单进程也应使用正确的导出 Python；隔离环境要求与上述命令相同。
+
 ### 10.3 已有 G1D v2 基线
 
 | 项目 | 核对值 |
@@ -514,6 +597,8 @@ env -u PYTHONPATH ./scripts/sdg.sh export-check \
 | 图像 | head、wrist_left、wrist_right，640×480 |
 | 训练产物 | `~/act_runs/g1d_tube_v2_80k` |
 | 最后 checkpoint | `checkpoints/last → 080000` |
+
+本机 v2 实体已归档至 `~/fasim_data/unitree_g1d/sinopec_test_tube/archive_g1d_tube_v2_80k/lerobot/g1d_tube_v2`，表中旧路径是兼容链接。新电脑不会自动拥有该目录或链接，需接收数据与完整 checkpoint，并将下面的 dataset.root／--dataset 改为实际位置；它们不在代码仓库内。
 
 新采集数据不会自动与该基线相同。数据还保存 EE 和物体等诊断字段，不等于策略一定消费所有字段；以模型和推理观测构建为准。
 
@@ -547,6 +632,8 @@ ls ~/act_runs/g1d_tube_v2_80k_repro/checkpoints/last/pretrained_model
 ```
 
 保存数据版本、训练配置、权重、归一化参数和环境版本，不只复制 `model.safetensors`。续训应使用当前 LeRobot 的 resume 参数并指向原配置，不向已有输出目录重新发起一轮新训练。
+
+**菜单到训练的交接**：SDG 菜单负责采集和导出，不启动训练。把已通过 export-check 的 `<批次>/lerobot/<数据集>` 填入上述 dataset.root，保持训练动作语义和配置一致，再在训练终端运行原命令。
 
 ## 12. 在仿真中闭环推理
 
@@ -602,6 +689,8 @@ PYTHONUNBUFFERED=1 python inference.py \
 
 **验收 D**：初始观测与动作维度一致、三相机持续更新、夹爪能真实夹持、完成抓取／交接／插入，日志无持续超时或掉帧。用多次不同初态记录成功数／总数，保留失败视频；单次成功与训练 loss 都不能替代成功率。
 
+**菜单到推理的交接**：结束 SDG 采集、编排和回放，恢复场景初态，然后从推理终端运行本节命令。不要把“回放”当成策略推理；回放执行已有轨迹，推理根据观测运行模型。新批次只改变数据路径，不会自动匹配 checkpoint。
+
 ## 13. 双足人形专章：G1 站立策略
 
 ### 13.1 适用范围与仓库
@@ -647,7 +736,7 @@ env -u PYTHONPATH uv run --locked python -m g1_policy_deployment.policies.unitre
 ```
 
 4. runner 首条有效命令触发播放；确认站立稳定、内部运控 active，再测双臂与夹爪。
-5. 按第 9 节先设置独立数据根，任务 YAML 的 `output.dir` 保持留空；复用当前 Isaac 时，`FASIM_SDG_RUNTIME` 仍指向该实例的 socket 目录。在另一个终端执行正式入口，先验一轮，再扩到 2—3 轮：
+5. 按第 9 节先新建独立批次；下面保留 CLI 示例，若从另一个终端执行需显式指定批次。任务 YAML 的 `output.dir` 保持留空；复用当前 Isaac 时，`FASIM_SDG_RUNTIME` 仍指向该实例的 socket 目录。在另一个终端执行正式入口，先验一轮，再扩到 2—3 轮：
 
 ```bash
 cd ~/FaSim-Isaac
@@ -662,11 +751,15 @@ cd ~/FaSim-Isaac
 
 当前记录中 physics-view 重建后重附着、冻结站立观测的手臂通道、手动 Stop 的失败锁定处理已有后续修复，不能沿用早期“永久未修”的结论；但仍需确认新电脑拿到了对应代码。
 
+**交互操作**：站立 runner 启动并稳定后，另开正式 sdg.sh，选 unitree_g1 → sinopec_test_tube → 新建批次 → 一键数采，先 1 轮。SDG 菜单不负责启动或停止站立 runner；结束采集和编排后，仍按上面的策略终端退出顺序收工。
+
 ### 13.4 G1 特有验收
 
 除通用验收外，还要记录骨盆／机体漂移、物体查询时刻与下发时刻的坐标一致性。站立稳定不代表插管精度足够。已记录失败包括交接掉管、规划静默期无反馈超时，以及单轮 replan 在机体摆动后的误差。
 
 SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `align_segments` 和 interface 超时补丁不能作为现有能力。不要用调整试管几何原点或放宽成功阈值掩盖机体漂移。G1 的训练／推理部署需保持站立策略和基座语义一致，另做验收；本次不标为 ACT 闭环已完成。
+
+2026-12-03 实测新增边界：初始腕部前向轴相对世界约倾斜 3.3°，基座俯仰反算约 −3.5°；动作时基座有厘米级漂移。还确认 G1 的 world→base TF 与关节 TF 在 Stop/Play 后存在时间轴偏差，以及一次物理句柄失效。均未在本版修复。遇到持续 TF 重建或策略断开，不按“动作能结束”判定部署完全通过，按附录专项记录排查。
 
 ## 14. 排障与交接检查
 
@@ -679,6 +772,8 @@ SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `alig
 | SDG doctor 连不上 | 扩展状态、两端数据根／runtime、socket 所属 Isaac 实例 |
 | 查询物体或抓取点失败 | 两类仿真服务、prim 存在性、动态刚体、TF／TCP frame |
 | 一键编排退出 0 却没插入 | 完成判据、编排日志、实际物体状态；退出码不作为成功标签 |
+| G1 重播后持续 TF buffer 重建 | 比较 world→base 与关节 TF 时间，核对 ReadSimTime 的 resetOnStop；当前资产存在已记录的不一致 |
+| 站立策略断开并要求 reload/reset | 看物理句柄和驱动恢复日志，恢复场景后按 Stop→runner 顺序重试，不直接循环重连 |
 | 推理看不到相机 | ROS Camera 变体、三路话题、profile 映射、NumPy／cv_bridge 路径 |
 | 检查视频报 TorchCodec 符号错误 | 先按训练配置用 PyAV；不要重采数据或盲目升级整个环境 |
 | source 提示某包 local_setup 缺失 | 工作空间 install 残留；确认该包是否必需并重建，不把日志警告隐藏掉 |
@@ -693,12 +788,16 @@ SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `alig
 
 本附录按症状查阅，不属于主线部署的必做步骤。主线和跨机器交接统一使用 `exts/fasim.replicator.sdg/scripts/sdg.sh`（在扩展目录下即 `./scripts/sdg.sh`）。
 
-`tools/sdg-local-test.sh` **不是依赖或安装步骤**，只是本机 G1D 调试期间创建的包装脚本：设置独立数据目录、固定旧 runtime/socket 目录以及 lerobot_ros2 路径，然后转调正式 sdg.sh。保留它便于复测旧记录；新机器人、同事机器和 G1 测试不要照搬其中路径。正式流程通过任务 YAML 的 output.dir 和当前终端环境变量配置路径。
+`tools/sdg-local-test.sh` **不是依赖或安装步骤**，只是本机 G1D 调试期间创建的包装脚本：设置独立数据目录、固定旧 runtime/socket 目录以及 lerobot_ros2 路径，然后转调正式 sdg.sh。保留它便于复测旧记录；新机器人、同事机器和 G1 测试不要照搬其中路径。正式流程使用本机 sdg.local.json 配置默认路径、任务 YAML 配置任务、菜单批次选择实际会话输出。
 
 | 补充模块 | 适用情形 |
 |---|---|
 | [G1D 运控和推理复测](G1D_LOCAL_RETEST.md) | HOLD→OCS2后立即退出、自碰撞配置、本机数据隔离 |
 | [两轮SDG数据与工具验收](G1D_SDG_DATA_QA_20261202.md) | 首轮检测器为空、采集完成/任务成功区分、裁剪和导出边界 |
+| [交互批次操作](SDG_INTERACTIVE_BATCHES.md) | 日常菜单、数据布局和分项验收 |
+| [批次维护与归档](SDG_BATCH_MAINTENANCE.md) | 批量处理、删除语义、131条训练来源归档 |
+| [G1最新姿态与TF实测](G1_EE_FRAME_AUDIT_20261203.md) | 初始倾角、动作晃动、时间轴与待修问题 |
+| [后续开发建议](SDG_NEXT_DEVELOPMENT.md) | 仅供后续规划，不是本版已实现能力 |
 | [G1站立与一键采集验收](G1_SDG_RETEST_20261202.md) | G1专章的本机运行证据，不作为插管成功率结论 |
 
 首次采集误判时先看 session.json 的 done_checker 是否启用，再用录制物体位姿复算原判据；不能直接放宽阈值或仅凭编排退出码标成功。修改采集模块后重启 Isaac，让冷启动路径重新加载。工具异常也要区别数据损坏与诊断启发式误报。

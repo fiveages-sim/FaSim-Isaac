@@ -28,6 +28,7 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 |---|---|
 | 分支／依赖／启动配置不清楚 | [环境检查](references/environment.md) |
 | 同事运控已完成，尚未接内部节点、SDG 或编排 | [接入与验收 A—C](references/integration.md) |
+| 环境已配好，需要日常菜单操作／批次管理 | [交互操作交接](references/interactive.md) |
 | 批量采集、数据转换、ACT 或在线推理 | [采训推与快速验证](references/training-inference.md) |
 | 主线之外的误判、历史故障、数据工具或本机包装脚本 | [调试补充](references/troubleshooting.md) |
 | 双足腿部策略、控制权、站立与编排干扰 | [双足人形](references/humanoid.md) |
@@ -53,7 +54,7 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 
 - **A 资产与运控**：变体、内部控制器、状态／TF、双臂／夹爪和支持的底盘；双足另验站立及控制权。
 - **B 编排**：配置预检 → 单步 → 完整任务；服务、物体查询、坐标转换和归位正常。
-- **C 采集**：随机化 → 短样本 → 完整样本 → 质检／回放 → 小批量。首次用 `auto --no-export` 保留原始帧。
+- **C 采集**：随机化 → 短样本 → 完整样本 → 质检／回放 → 小批量。优先用菜单“一键数采”（保留原始帧）；CLI 首次用 `auto --no-export`。
 - **D 策略**：数据加载与动作语义 → 独立训练环境 → checkpoint → 原基准仿真推理 → 新数据／新模型。G1D 基准不证明 G1 或任意机器人已闭环。
 
 已有同机、同配置的有效验收可复用；目标只到 B 就不擅自开始批量采集、训练或实机控制。没有启动 Isaac 就标“静态／离线验证，运行验收待做”。
@@ -68,6 +69,6 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 
 ### 交互批次
 
-用户希望手动操作时，优先引导正式 sdg.sh 的“机器人 → 任务 → 批次”，不要要求重复导出环境变量。任务注册仍为 configs/<robot>/tasks/<task>.yaml，motion 字段绑定项目，capture_presets 提供统一参数。批次内部按 raw/npz/lerobot 分流；批次配置是默认值，实际采集参数检查 session.json。旧数据不迁移。操作与离线验收边界见仓库 docs/SDG_INTERACTIVE_BATCHES.md。全部命令菜单从 argparse 定义生成，诊断、回放控制等不必另记命令；不能把入口存在写成在线测试通过。归档 NPZ 使用相对链接兼容旧会话，搬运时保留整个批次结构。
+用户希望手动操作时，优先引导正式 sdg.sh 的“机器人 → 任务 → 批次”，不要要求重复导出环境变量。任务注册仍为 configs/<robot>/tasks/<task>.yaml，motion 字段绑定项目，capture_presets 提供统一参数。批次内部按 raw/npz/lerobot 分流；批次配置是默认值，实际采集参数检查 session.json。平台不自动迁移历史散落 run；本机经过明确筛选的 G1D v2 数据已单独归档，不是新机器必需步骤。操作与离线验收边界见仓库 docs/SDG_INTERACTIVE_BATCHES.md。全部命令菜单从 argparse 定义生成，诊断、回放控制等不必另记命令；不能把入口存在写成在线测试通过。归档 NPZ 使用相对链接兼容旧会话，搬运时保留整个批次结构。
 
-批次维护用数据工具的批量子菜单，可整批/多选处理或明确确认删除。删除不自动更新 LeRobot，原始帧已裁剪的历史数据不得重新批量 pack/trim。编号水位用于避免删除后复用。参考 docs/SDG_BATCH_MAINTENANCE.md；EE 与双足方案见 docs/SDG_EE_AND_HUMANOID_OPTIONS.md，不能当作已落地修复。
+批次维护用数据工具的批量子菜单，可整批/多选处理或明确确认删除。删除不自动更新 LeRobot，原始帧已裁剪的历史数据不得重新批量 pack/trim。编号水位用于避免删除后复用。参考 docs/SDG_BATCH_MAINTENANCE.md；EE 与双足后续方案见 [后续开发](../../../docs/SDG_NEXT_DEVELOPMENT.md)，不能当作已落地修复。
