@@ -50,7 +50,8 @@ source ~/ros2_ws/install/setup.bash
 source ~/lerobot_ros2/.venv-train/bin/activate
 export LEROBOT_ROS2_DISABLE_CV_BRIDGE=1
 cd ~/lerobot_ros2/examples/IsaacSim
-python inference.py --robot unitree_g1d --task pick_tube_full \
+python inference.py --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
+  --robot unitree_g1d --task pick_tube_full \
   --dataset "$HOME/lerobot_datasets/g1d_tube_v2" \
   --train-config "$HOME/act_runs/g1d_tube_v2_80k/checkpoints/last/pretrained_model" \
   --n-action-steps 100 --hz 20 --clock wall

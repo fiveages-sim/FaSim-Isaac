@@ -1,5 +1,7 @@
 # 交付内容与远程分支审查（2026-12-03）
 
+后续已获授权整合 main 并迁移项目，当前状态见 [项目迁移记录](SINOPEC_PROJECT_MIGRATION_20261203.md)。本文保留整合前的审查基线。
+
 本次以 FaSim-Isaac 为主，顺带整理 lerobot_ros2。用户已允许本地提交；没有 push、merge、rebase 或解决远程冲突。ros2_ws 按用户后续要求保持原样。远程结论基于本次 fetch 后的引用，不以本地旧 main 分支为准。
 
 ## 1. 本地提交内容

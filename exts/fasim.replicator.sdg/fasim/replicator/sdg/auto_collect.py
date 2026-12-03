@@ -286,7 +286,8 @@ def recover_home(robot_key: str, task_key: str, scene: str = "default",
          "保证下一轮从归位姿态开始")
     rc = motion_launch_mod.run_motion(
         robot_key=robot_key,
-        task_key=HOME_ONLY_TASK,
+        task_key=task_key,
+        motion_task=HOME_ONLY_TASK,
         scene=scene,
         background=False,
     )

@@ -39,7 +39,7 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 ## 修改顺序与接口约定
 
 1. **优先配置**：本机覆盖 → 新机器人 SDG 包 → 新机器人编排 YAML／资产 variant → description 和 info。复用已有 controller/interface；不为换路径、帧名或机型增加源码分支。
-2. 只有当前 schema／接口不能表达需求时才改源码，并说明缺口与回归范围。例如异名任务的 `motion_launch.DEFAULT_MAP`、新任务成功判据、含固定旋转的 TCP offset 目前尚未完全配置化，不虚构不存在的配置键。
+2. 只有当前 schema／接口不能表达需求时才改源码，并说明缺口与回归范围。例如新任务成功判据、含固定旋转的 TCP offset 目前尚未完全配置化，不虚构不存在的配置键。
 3. 当前主线：`ROS=fiveages` 内部 `ROS2ControlLaunch`，xacro `isaac_sim` → `IsaacSimSystem`。不再对同一机器人启动外部 controller manager。资产根和 articulation 根可能不同。
 4. SDG 用 Replicator／仿真状态采集；CLI → Isaac 为 Unix socket，编排／推理 → 运控和仿真查询为 ROS。分别排查，不把话题录制教程当作 SDG 实现。
 5. SDG 与编排是两套配置；核对 robot/task key、物体 prim、坐标系和 skill 注册。SDG 启动编排保留 `--no-reset --no-ensure-ros2-stack`。

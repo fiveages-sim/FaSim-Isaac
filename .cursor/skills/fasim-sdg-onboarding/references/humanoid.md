@@ -47,3 +47,7 @@ cd ~/FaSim-Isaac
 ```
 
 分别报告站立运行、动作执行、采集完整、任务几何成功四项。此次目标允许最后一项失败，不允许卡住或伪造成功标签。最新本机证据见仓库 `docs/G1_SDG_RETEST_20261202.md`，属于可选补充，不改变部署主线。
+
+## 新电脑的仓库位置
+
+将 `git@github.com:fiveages-sim/robot-policy-deployment.git` 拉到 `$HOME/robot-policy-deployment`，FaSim 放 `$HOME/FaSim-Isaac`，保持同级目录和仓库名。G1场景使用跨仓库相对脚本绑定，改目录布局才需要调整绑定。仍须确认拿到了本机已验证的站立修复，不能只 clone 尚未包含修复的远程 main 就宣称交付完成。Sinopec 动作任务现位于 project 的 `motion/G1/task_configs`；共享接口留在 lerobot 中。

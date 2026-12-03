@@ -1,6 +1,6 @@
 """从 SDG 启动独立的 motion-generation 子进程。
 
-SDG 与编排分别维护采集配置和动作任务，通过 DEFAULT_MAP 或同名规则关联。
+SDG 任务的 motion 段指定项目 workspace 和编排任务；旧配置沿用 DEFAULT_MAP。
 定位包含目标 robot.yaml 的 workspace，并显式传入 --workspace。
 固定使用 --no-reset 保留当前场景/随机化结果，使用 --no-ensure-ros2-stack
 复用已经在 Isaac 内运行的控制器。编排运行在 lerobot_ros2 的环境中，
@@ -157,6 +157,7 @@ def preflight(
     repo_arg: str = "",
     robot_key: str,
     task_key: str,
+    motion_task: str = "",
     stream=None,
 ) -> tuple[bool, dict]:
     """检查能不能起编排。返回 ``(ok, info)``，info 里带定位结果与错误原因。"""
@@ -174,7 +175,36 @@ def preflight(
 
     robot, task = resolve_target(robot_key, task_key)
 
-    ws = find_workspace(repo, robot)
+    from .config_io import load_task_config, REPO_ROOT
+    import yaml
+
+    try:
+        motion = load_task_config(robot_key, task_key).motion
+        if motion.get("workspace"):
+            raw_workspace = os.path.expandvars(str(motion["workspace"]))
+            if "$" in raw_workspace:
+                raise ValueError(f"unresolved environment variable in workspace: {raw_workspace}")
+            ws = Path(raw_workspace).expanduser()
+            ws = (ws if ws.is_absolute() else REPO_ROOT / ws).resolve()
+            robot = str(motion.get("robot") or robot_key)
+            task = str(motion_task or motion.get("task") or task_key)
+            profile = ws / "robot.yaml"
+            if not profile.is_file() or not (ws / "env").is_dir():
+                raise ValueError(f"project workspace needs robot.yaml and env/: {ws}")
+            overlay = yaml.safe_load(profile.read_text()) or {}
+            if overlay.get("extends") != robot:
+                raise ValueError(f"project extends={overlay.get('extends')!r}, requested robot={robot!r}")
+            matches = [p for p in (ws / "task_configs").rglob("*.yaml")
+                       if ".meta" not in p.parts
+                       and (yaml.safe_load(p.read_text()) or {}).get("task_key") == task]
+            if len(matches) != 1:
+                raise ValueError(f"expected one task_key={task!r} under {ws}, found {len(matches)}")
+        else:
+            task = motion_task or task
+            ws = find_workspace(repo, robot)
+    except (OSError, ValueError, RuntimeError, yaml.YAMLError) as exc:
+        print(f"[motion] ERROR {exc}", file=out)
+        return False, {"repo": str(repo), "error": str(exc)}
     if ws is None:
         print(
             f"[motion] ERROR {repo} 里找不到 key: {robot} 的机器人定义。\n"
@@ -207,13 +237,14 @@ def run_motion(
     extra_args: list[str] | None = None,
     background: bool = False,
     log_path: str = "",
+    motion_task: str = "",
 ) -> int:
     """起编排。background=False 时阻塞到跑完；background=True 时立即返回。
 
     Returns:
         进程退出码（前台模式）；后台模式返回 0（启动成功）。
     """
-    ok, info = preflight(repo_arg=repo_arg, robot_key=robot_key, task_key=task_key)
+    ok, info = preflight(repo_arg=repo_arg, robot_key=robot_key, task_key=task_key, motion_task=motion_task)
     if not ok:
         return 2
 
@@ -279,7 +310,8 @@ def _wrap_shell(info: dict, args: list[str]) -> list[str]:
     ``--workspace`` 已经显式传了（见 build_command），所以**不依赖 cwd
     来定位机器人定义** —— 但仍需要 cd 到 repo 才能找到 venv。
     """
-    steps = [f"cd {shlex_quote(info['repo'])}"]
+    steps = [f"cd {shlex_quote(info['repo'])}",
+             f"export LEROBOT_ROOT={shlex_quote(info['repo'])}"]
     if info.get("activate"):
         steps.append(f"source {shlex_quote(info['activate'])}")
     steps.append(" ".join(args))

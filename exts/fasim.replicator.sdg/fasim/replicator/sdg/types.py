@@ -67,6 +67,7 @@ class TaskSpec:
 
     task_key: str
     scene_usda: Path
+    motion: dict = field(default_factory=dict)
     tracked_prims: dict[str, str] = field(default_factory=dict)
     cameras: tuple[CameraSpec, ...] = ()
     output_dir: Path = Path(".")

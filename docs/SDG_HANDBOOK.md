@@ -316,7 +316,14 @@ done_when:
 
 ## 7. motion-generation 接入：接口、物体和流程
 
-配置位于 `lerobot_ros2/examples/IsaacSim/robots/`，可按厂商／型号分层；G1D 实际目录是 `Unitree/G1D/`。复制相近机器人的完整包，保留 YAML 引用关系。
+共享机器人接口和推理相机 profile 保留在 `lerobot_ros2/examples/IsaacSim/robots/Unitree/G1{D}/`。Sinopec 任务随仿真项目管理，工作区分别为：
+
+- `FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1`
+- `FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D`
+
+各工作区包含 `robot.yaml`（extends 共享 profile）、`task_configs/{pick_tube_full,home_only}.yaml` 和隐藏的 `task_configs/.meta/`。`env` 是指向 `../../env/G1` 或 `../../env/G1D` 的相对符号链接，引用现有场景，不复制 USD。用 Git 拉取保留链接；手动拷贝时也应保留。
+
+设置 `LEROBOT_ROOT` 为实际 lerobot_ros2 仓库路径；项目的 `robots_root` 从它定位共享接口。SDG 启动会自动按 `LEROBOT_ROS2_DIR`/`--repo` 导出的实际仓库设置它。新增任务修改项目 YAML，不在 lerobot 中维护第二份任务副本。
 
 `robot.yaml` 核对机器人 key、动态基座路径、接口 preset、目标／命令 frame 和 ROS 栈。`ee_target_frame` 是任务描述的目标帧，`ee_command_frame` 是运控跟踪的 TCP，两者通过 TF 转换。两套 frame 不能直接当成同一个。
 
@@ -339,7 +346,16 @@ PY
 
 已有技能优先由 YAML 组合。新能力才新增函数、注册并导入。详细字段看 composer 的 `docs/ROBOT_CONFIG.md`、`TASK_CONFIG_YAML.md`、`SKILLS_REFERENCE.md`。
 
-SDG 与编排是两套配置。当前映射为 `unitree_g1d/sinopec_test_tube → unitree_g1d/pick_tube_full`。新机器人两侧 key 同名可走默认规则；异名任务目前要补 `motion_launch.DEFAULT_MAP`，不能宣称所有接入都只改配置。
+SDG 与编排是两套配置。SDG 的任务 YAML 用 `motion` 段显式指定项目，workspace 相对 FaSim 仓库根解析，也可用绝对路径或已设置的环境变量：
+
+```yaml
+motion:
+  workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D
+  robot: unitree_g1d
+  task: pick_tube_full
+```
+
+`home_only` 自动恢复复用同一个项目，只切换编排任务，不另找旧目录。未配置 motion 的旧任务仍兼容原搜索和映射规则。
 
 ## 8. 联合测试二：SDG 一键启动编排
 
@@ -361,7 +377,7 @@ export LEROBOT_ROS2_DIR="$HOME/lerobot_ros2"
 cd ~/lerobot_ros2
 source .venv/bin/activate
 source ~/ros2_ws/install/setup.bash
-motion-generation --workspace "$HOME/lerobot_ros2/examples/IsaacSim" \
+motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
   --robot unitree_g1d --task-key pick_tube_full --scene default \
   --no-reset --no-ensure-ros2-stack
 ```
@@ -558,6 +574,7 @@ PY
 cd ~/lerobot_ros2/examples/IsaacSim
 set -o pipefail
 PYTHONUNBUFFERED=1 python inference.py \
+  --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
   --robot unitree_g1d --task pick_tube_full \
   --dataset "$HOME/lerobot_datasets/g1d_tube_v2" \
   --train-config "$HOME/act_runs/g1d_tube_v2_80k/checkpoints/last/pretrained_model" \
@@ -585,7 +602,7 @@ PYTHONUNBUFFERED=1 python inference.py \
 
 ```bash
 cd ~
-git clone -b main git@github.com:fiveages-sim/robot-policy-deployment.git
+git clone -b main git@github.com:fiveages-sim/robot-policy-deployment.git "$HOME/robot-policy-deployment"
 cd ~/robot-policy-deployment
 uv python install 3.11
 uv venv --python 3.11
@@ -601,10 +618,10 @@ env -u PYTHONPATH uv sync --locked
 G1 场景为前述项目下的 `env/G1/room.usda`，articulation 根为 `/World/G1/G1_Lower/pelvis`。启用 `omni.behavior.scripting.core`，检查 `/World` 的 `OmniScriptingAPI` 和脚本绑定：
 
 ```usda
-uniform asset[] omni:scripting:scripts = [@/实际路径/robot-policy-deployment/src/g1_policy_deployment/isaac_sim/g1_sim_controller.py@]
+uniform asset[] omni:scripting:scripts = [@../../../../../../../robot-policy-deployment/src/g1_policy_deployment/isaac_sim/g1_sim_controller.py@]
 ```
 
-仅换电脑先改脚本资产路径；换 articulation 根时还要核对控制脚本的 `ROOT`，目前此处并非完全配置化。
+约定 `~/FaSim-Isaac` 与 `~/robot-policy-deployment` 为同级目录，站立仓库必须使用 `robot-policy-deployment` 这个名称。当前 G1 场景已改用跨仓库相对脚本引用，不绑定用户名；若修改仓库布局，需要重新设置脚本绑定。换 articulation 根还要核对控制脚本的 `ROOT`。
 
 G1 内部 ROS 节点使用 `split_body`、`enableBody=false`、`ocs2_arm_controller`、`isaac_waist.info`。腿／腰在 `isaac_sim` 描述中只提供 state，防止与站立策略争抢指令。G1 SDG 实际 DOF 为 33，不是产品宣传的关节数。
 

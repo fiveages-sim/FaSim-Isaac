@@ -214,3 +214,9 @@ capture_presets:
     width: 320
     height: 240
     depth: false
+
+# Motion tasks belong to the USD project; paths are FaSim repository-relative.
+motion:
+  workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D
+  robot: unitree_g1d
+  task: pick_tube_full

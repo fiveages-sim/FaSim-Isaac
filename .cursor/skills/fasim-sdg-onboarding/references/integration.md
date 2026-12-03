@@ -32,15 +32,15 @@ G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试�
 
 ## 编排配置
 
-配置根：lerobot_ros2 的 `examples/IsaacSim/robots/`。每台机器人有 `robot.yaml`，任务在 `task_configs/**`。复制任务包时保留隐藏的 `.meta`。
+共享 profile 在 lerobot_ros2 的 `examples/IsaacSim/robots/`；Sinopec 工作区在 fa-project-usd 的 `Sinopec/2026-10 Test Tube Picking/motion/G1` 和 `motion/G1D`，任务在其中 `task_configs/`。保留隐藏 `.meta` 和指向原场景的相对 `env` 链接。项目 robot.yaml 用 extends 和 `${LEROBOT_ROOT}` 引用共享接口。
 
 - `robot.yaml`：唯一 `key`、动态 `base_link_entity_path`、ROS 接口、目标/指令 TCP frame；内部运控路径将外部 `ros2_stack.motion.required` 设为 false。
 - `.meta/objects/*.yaml`：动态物体 `object_prim_path` 和局部 grasp frame。物体实时位姿经 `/get_entity_state`，静态抓取偏移经 `/get_prim_attribute`。
 - 任务 YAML：`task_key`、`default_scene`、`scene_presets`、`runtime_defaults`、`task_queue`。先 HOME/单步，再组成完整动作及收尾。
 - 技能用 composer 当前 registry 中的名字。新增行为需要实现、注册和导入；新增一个 YAML 名称不会自动生成 skill。
-- SDG 的 `motion_launch.py` 负责两套 task key 映射；未命中 `DEFAULT_MAP` 时按同名处理。不同名的新任务需要补映射。
+- SDG 任务 YAML 的 `motion: {workspace, robot, task}` 指定项目（workspace 相对 FaSim 根）；新任务优先改配置。自动 HOME 复用同一项目。旧配置才回退 DEFAULT_MAP。
 
-执行目录必须包含目标 `robots/`，或显式 `--workspace <lerobot>/examples/IsaacSim`。不要照搬旧文档的 `--scene lift`；当前试管示例是 `default`，新任务看自己的 scene_presets。
+显式 `--workspace` 指向项目的 `motion/G1` 或 `motion/G1D`；不能再用旧 examples 工作区寻找已迁走的试管任务。不要照搬旧文档的 `--scene lift`；当前试管示例是 `default`，新任务看自己的 scene_presets。
 
 ## 联合测试：验收 B
 
@@ -59,7 +59,7 @@ export LEROBOT_ROS2_DIR="$HOME/lerobot_ros2"
 确认仿真/控制器已运行，停掉 Viser 连续目标，再用 `motion --robot ... --task ... --scene default` 执行一轮。手工隔离 SDG 启动问题时，使用：
 
 ```bash
-motion-generation --workspace /path/to/lerobot_ros2/examples/IsaacSim \
+motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
   --robot unitree_g1d --task-key pick_tube_full --scene default \
   --no-reset --no-ensure-ros2-stack
 ```
@@ -82,3 +82,5 @@ motion-generation --workspace /path/to/lerobot_ros2/examples/IsaacSim \
 6. `auto --robot ... --task ... --rounds 2 --no-export --dry-run` 后再运行去掉 dry-run 的命令。检查初态恢复、随机化、失败识别、归位和每轮样本完整性。
 
 频率按场景物理步频与 every 换算，另外检查相机有效更新；不能用墙钟性能代替数据时间轴。最终交付一条成功样本、必要故障日志和当前配置版本，并列出未完成的测试。
+
+迁移后的版本、全部合并冲突及逐步重测命令见 [项目迁移记录](../../../../docs/SINOPEC_PROJECT_MIGRATION_20261203.md)。不要把旧审查记录中“尚未迁移”的判断当作当前状态。
