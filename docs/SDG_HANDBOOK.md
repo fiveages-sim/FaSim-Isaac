@@ -702,3 +702,5 @@ SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `alig
 | [G1站立与一键采集验收](G1_SDG_RETEST_20261202.md) | G1专章的本机运行证据，不作为插管成功率结论 |
 
 首次采集误判时先看 session.json 的 done_checker 是否启用，再用录制物体位姿复算原判据；不能直接放宽阈值或仅凭编排退出码标成功。修改采集模块后重启 Isaac，让冷启动路径重新加载。工具异常也要区别数据损坏与诊断启发式误报。
+
+附加操作：[批量处理、删除和历史归档](SDG_BATCH_MAINTENANCE.md)。方案讨论：[EE 指令记录与双足改进](SDG_EE_AND_HUMANOID_OPTIONS.md)，不属于已验证部署步骤。

@@ -60,3 +60,35 @@ def export_root(name):
         candidate = base / f'{name}_{i}'
         i += 1
     return candidate
+
+
+def delete_sessions(root, names):
+    """Explicit deletion of completed runs; record a high-water mark first."""
+    import shutil
+    root = Path(root).resolve()
+    if not (root / 'batch.json').is_file():
+        raise ValueError('不是有效批次')
+    paths=[]
+    for name in names:
+        if not re.fullmatch(r'run_\d+', name):
+            raise ValueError('无效会话名')
+        p=root/'raw'/name
+        if p.is_symlink() or not p.is_dir():
+            raise ValueError('只允许删除当前批次的真实会话目录')
+        if json.loads((p/'session.json').read_text()).get('status') == 'capturing':
+            raise ValueError('会话仍在采集，请先结束采集')
+        paths.append(p)
+    numbers=[int(p.name[4:]) for p in (root/'raw').glob('run_*') if p.name[4:].isdigit()]
+    high=root/'.run_high_water'
+    value=max(numbers+[int(high.read_text()) if high.exists() else 0])
+    high.write_text(str(value))
+    with (root/'deletions.jsonl').open('a') as log:
+        import datetime
+        log.write(json.dumps({'time':datetime.datetime.now().isoformat(),'runs':names})+'\n')
+    for p in paths:
+        shutil.rmtree(p)
+        processed=root/'npz'/p.name
+        if processed.is_symlink():
+            processed.unlink()
+        elif processed.exists():
+            shutil.rmtree(processed)

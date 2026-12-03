@@ -69,3 +69,5 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 ### 交互批次
 
 用户希望手动操作时，优先引导正式 sdg.sh 的“机器人 → 任务 → 批次”，不要要求重复导出环境变量。任务注册仍为 configs/<robot>/tasks/<task>.yaml，motion 字段绑定项目，capture_presets 提供统一参数。批次内部按 raw/npz/lerobot 分流；批次配置是默认值，实际采集参数检查 session.json。旧数据不迁移。操作与离线验收边界见仓库 docs/SDG_INTERACTIVE_BATCHES.md。全部命令菜单从 argparse 定义生成，诊断、回放控制等不必另记命令；不能把入口存在写成在线测试通过。归档 NPZ 使用相对链接兼容旧会话，搬运时保留整个批次结构。
+
+批次维护用数据工具的批量子菜单，可整批/多选处理或明确确认删除。删除不自动更新 LeRobot，原始帧已裁剪的历史数据不得重新批量 pack/trim。编号水位用于避免删除后复用。参考 docs/SDG_BATCH_MAINTENANCE.md；EE 与双足方案见 docs/SDG_EE_AND_HUMANOID_OPTIONS.md，不能当作已落地修复。

@@ -115,9 +115,9 @@ def next_run_dir(robot: str, task: str, width: int = 3) -> Path:
     except OSError:
         pass
 
-    n = 1
-    while n in existing:
-        n += 1
+    high = base.parent / '.run_high_water'
+    watermark = int(high.read_text()) if base.name == 'raw' and high.exists() else 0
+    n = max(existing | {watermark}) + 1
     return base / f"run_{n:0{width}d}"
 
 

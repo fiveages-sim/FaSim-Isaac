@@ -602,7 +602,9 @@ def _suggest_name(base: str) -> str:
             nums = [int(p.name[4:]) for p in d.iterdir()
                     if p.is_dir() and p.name.startswith("run_")
                     and p.name[4:].isdigit()]
-            return f"run_{max(nums) + 1:02d}" if nums else "run_01"
+            high = d.parent / '.run_high_water'
+            watermark = int(high.read_text()) if d.name == 'raw' and high.exists() else 0
+            return f"run_{max(nums + [watermark]) + 1:03d}"
     except Exception:  # noqa: BLE001
         pass
     return "run_01"
@@ -623,6 +625,7 @@ def menu_tools(robot: str, task: str, state: dict) -> None:
         tool = pick(
             "选择工具",
             [
+                ("batch_tools", "批量处理 / 多选删除 / 删除整个批次"),
                 ("pack", "pack      采集会话 → episode.npz（含末端指令位姿反算）"),
                 ("shots", "shots     相机联络图（人工检查 RGB）"),
                 ("diag", "diag      一键体检 episode（7 项，需先 pack）"),
@@ -636,6 +639,10 @@ def menu_tools(robot: str, task: str, state: dict) -> None:
         if tool == BACK or tool == "quit":
             return
 
+        if tool == 'batch_tools':
+            import batch_menu
+            batch_menu.manage(sys.modules[__name__],robot,task,state)
+            continue
         if tool == "export":
             from fasim.replicator.sdg import batches
             batch = batches.active(robot, task)

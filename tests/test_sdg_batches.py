@@ -99,5 +99,38 @@ def test_legacy_sessions_remain_visible(tmp_path, monkeypatch):
     old.mkdir(parents=True)
     (old/'session.json').write_text('{"robot_key":"robot","task_key":"task","frames_saved":3}')
     assert runtime.list_sessions(robot='robot',task='task')[0]['path'] == old
-    assert runtime.next_run_dir('robot','task') == tmp_path/'robot/task/run_001'
+    assert runtime.next_run_dir('robot','task') == tmp_path/'robot/task/run_018'
     assert (old/'session.json').exists()
+
+
+def test_delete_highest_run_does_not_reuse_number(batch):
+    for number in (1,2,3):
+        p=batch/'raw'/f'run_{number:03d}'
+        p.mkdir();(p/'session.json').write_text('{"status":"written"}')
+    processed=batch/'npz/run_003';processed.mkdir();(processed/'episode.npz').write_bytes(b'test')
+    batches.delete_sessions(batch,['run_003'])
+    assert runtime.next_run_dir('robot','task').name=='run_004'
+    assert not processed.exists()
+    batches.delete_sessions(batch,['run_001','run_002'])
+    assert runtime.next_run_dir('robot','task').name=='run_004'
+
+
+def test_delete_rejects_capturing_and_path_escape(batch):
+    p=batch/'raw/run_001';p.mkdir();(p/'session.json').write_text('{"status":"capturing"}')
+    with pytest.raises(ValueError):batches.delete_sessions(batch,['run_001'])
+    with pytest.raises(ValueError):batches.delete_sessions(batch,['../lerobot'])
+    assert p.exists()
+
+
+def test_bulk_pack_dispatch(batch):
+    calls=[]
+    for name in ('run_001','run_002'):
+        p=batch/'raw'/name;p.mkdir();(p/'session.json').write_text('{"status":"written"}')
+    choices=iter(['pack','all'])
+    menu=SimpleNamespace(BACK='back',SDG_SH='sdg.sh',
+      runtime=SimpleNamespace(list_sessions=lambda **kw:[{'name':'run_001'},{'name':'run_002'}]),
+      pick=lambda *a,**kw:next(choices),ask_yes=lambda *a:True,_log=lambda *a:None,
+      run=lambda args:calls.append(args) or 0)
+    batch_menu.manage(menu,'robot','task',{})
+    assert len(calls)==2
+    assert all(c[-3:]==['--robot','robot','--yes'] for c in calls)

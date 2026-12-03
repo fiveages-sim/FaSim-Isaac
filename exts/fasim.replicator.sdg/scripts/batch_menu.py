@@ -20,7 +20,8 @@ def choose(menu, robot, task, state):
                 options.append((remembered, f'上次批次（其他数据根）: {remembered}'))
         except (OSError, ValueError, KeyError):
             pass
-    options += [('legacy', '查看旧数据 / 不启用批次')]
+    if any(base.glob('run_*/session.json')):
+        options += [('legacy', '导入前的散落会话（本机兼容）')]
     selected = menu.pick('选择采集批次', options)
     os.environ.pop('FASIM_SDG_BATCH', None)
     if selected == 'legacy':
@@ -111,3 +112,71 @@ def paths(menu, robot, task, state):
         args += ['--'+flag, value]
     if menu.ask_yes('保存供下次启动使用？当前菜单及 Isaac 需重新启动', True):
         menu.run(args)
+
+
+def manage(menu, robot, task, state):
+    from fasim.replicator.sdg import batches
+    root=batches.active(robot,task)
+    if root is None:
+        menu._log('请先选择批次')
+        return
+    operation=menu.pick('批量工具',[(x,x) for x in ('pack','trim','info','shots','diag','fk','bench','删除选中会话','删除整个批次')],allow_back=True)
+    if operation == menu.BACK:return
+    sessions=menu.runtime.list_sessions(robot=robot,task=task,search_root=root/'raw',limit=100000)
+    if not sessions:
+        menu._log('当前批次没有会话')
+        if operation != '删除整个批次':return
+    if operation.startswith('删除'):
+        # A live socket with no trustworthy reply is not safe to delete around.
+        if menu.runtime.socket_path().exists():
+            st=menu._request({'cmd':'status'})
+            if not st.get('ok') or st.get('capturing') or st.get('status') == 'capturing':
+                menu._log('运行状态无法确认或正在采集，先停止采集再删除')
+                return
+        if any(x.get('incomplete') for x in sessions):
+            menu._log('批次含 capturing 会话，先处理采集中断状态')
+            return
+    if operation == '删除整个批次':
+        menu._log(f'永久删除 {root}，包括 raw、npz、lerobot；不可恢复')
+        if menu.ask('输入 DELETE '+root.name) != 'DELETE '+root.name:return
+        import shutil
+        shutil.rmtree(root)
+        os.environ.pop('FASIM_SDG_BATCH',None)
+        state.pop('batch',None)
+        menu.save_state(state)
+        menu.menu_batch(robot,task,state)
+        return
+    scope=menu.pick('处理范围',[('all','当前批次全部'),('select','多选会话')],allow_back=True)
+    if scope == menu.BACK:return
+    names=[s['name'] for s in sessions]
+    if scope=='select':
+        names=menu.pick_multi('选择会话',[(s['name'],f"{s['name']} {s['frames']}帧") for s in sessions],default=[],allow_empty=True)
+    if not names:return
+    menu._log(f'{operation}: '+', '.join(names))
+    if operation=='删除选中会话':
+        menu._log('删除 raw 和对应 npz；已导出的 LeRobot 不改动，需重新导出新数据集排除这些轨迹。')
+        if menu.ask('输入 DELETE 确认永久删除')=='DELETE':batches.delete_sessions(root,names)
+        return
+    if not menu.ask_yes('开始批量处理',True):return
+    results=[]
+    for name in names:
+        path=root/'raw'/name
+        meta=json.loads((path/'session.json').read_text())
+        if operation in ('pack','trim') and meta.get('frames_pruned'):
+            results.append({'run':name,'exit':None,'error':'原始帧已稀疏裁剪，禁止覆盖历史产物'})
+            continue
+        if meta.get('status') == 'capturing':
+            results.append({'run':name,'exit':None,'error':'会话仍在采集'})
+            continue
+        args=[operation,str(path)]
+        if operation=='pack':args+=['--robot',robot,'--yes']
+        elif operation=='trim':args+=['--write','--yes']
+        elif operation in ('diag','fk'):
+            if not (path/'episode.npz').is_file():
+                results.append({'run':name,'exit':None,'error':'先 pack'});continue
+            args=[operation,str(path/'episode.npz')]
+        results.append({'run':name,'exit':menu.run([str(menu.SDG_SH)]+args)})
+    import datetime
+    report=root/('tools_'+datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f')+'.json')
+    report.write_text(json.dumps({'tool':operation,'results':results},ensure_ascii=False,indent=2))
+    menu._log(f'处理结果: {results}\n报告: {report}')
