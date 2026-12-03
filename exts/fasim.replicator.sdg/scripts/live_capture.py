@@ -18,14 +18,14 @@ CLI 通过 ``<runtime>/capture.sock`` 把指令发给随 Isaac 自动加载的�
 编排当主干（闭环、高成功率），Replicator 当工具（出相机数据）。
 不额外起 ROS 通信、不接管控制 —— 只挂在同一个 Isaac 进程里"看"。
 
-为什么能不影响编排
-==================
-ros2_control（``ROS=fiveages`` 变体）跑在 **Isaac 进程内**，和渲染循环
-共享同一个 ``app.update()`` 时钟。本模块：
+执行与采集时序
+==============
+ros2_control（``ROS=fiveages`` 变体）跑在 **Isaac 进程内**，
+由物理 post-step 推进 read/update/write（可按 update_rate 降频）。本模块与其
+回调顺序不作为严格同步保证。当前记录关节驱动目标，离线通过 FK 生成末端指令。本模块：
 
 - **不自己开循环**，挂 ``physics step`` 事件回调；
-- 回调里只 ``annotator.get_data()``（读已有缓冲） + ``np.savez``（1.3ms），
-  不阻塞；
+- 回调里只 ``annotator.get_data()``（读已有缓冲） + ``np.savez``；同步落盘有开销，必须实测物理步耗时；
 - 渲染由 Replicator tick 图跟着 ``app.update()`` 自动驱动。**不要调
   ``rep.orchestrator.step()``** —— Kit 内会抛 OrchestratorError。
 
@@ -509,7 +509,6 @@ def arm_capture(
 
     robot = load_robot_config(robot_key)
     task = load_task_config(robot_key, task_key)
-
     if str(out_dir or "").strip():
         out = Path(str(out_dir)).expanduser().resolve()
     else:
@@ -852,6 +851,21 @@ def arm_capture(
         )
         _log(f"WARN 读不到场景物理步长，按 {setting_hz:g} Hz 记（{physics_src}）")
 
+    # Snapshot the configured model outside the per-step path. Failure must not
+    # block non-FK capture, but is recorded rather than silently selecting later.
+    fk_model = None
+    fk_model_error = None
+    try:
+        from fasim.replicator.sdg.fk import resolve_urdf_from_config, DEFAULT_EE_FRAMES
+        from fasim.replicator.sdg.episode_context import snapshot_model
+        model_path = resolve_urdf_from_config(robot.planning, robot_key)
+        if model_path:
+            fk_model = snapshot_model(out, model_path,
+                robot.planning.get("ee_frames") or DEFAULT_EE_FRAMES, selected_at="capture_arm")
+    except Exception as exc:
+        fk_model_error = str(exc)
+        _log(f"WARN 无法固定 FK 模型快照: {exc}")
+
     _S.update(
         armed=True, cameras=cams, out=out, every=max(1, int(every)),
         # **每次 arm 必须重置逐帧自检状态**。`_S` 是模块级字典，跨会话存活；
@@ -878,6 +892,7 @@ def arm_capture(
         _wall_steps=0,
         # 供 session.json 记录，下游 pack/fk 靠它定位 planning URDF
         robot_key=str(robot_key), task_key=str(task_key),
+        planning=dict(robot.planning), fk_model=fk_model, fk_model_error=fk_model_error,
         preset=str(preset or ""),
         # 任务完成检测（None = 未配置）。done_info 命中后保持，
         # 供 _pump_socket 侧收尾与 status 查询读取。
@@ -1139,6 +1154,9 @@ def arm_capture(
                 "robot_key": str(robot_key),
                 "task_key": str(task_key),
                 "preset": str(preset or ""),
+                "planning": dict(robot.planning),
+                "fk_model": fk_model,
+                "fk_model_error": fk_model_error,
                 "status": "capturing",       # stop 时改为 written
                 # 设定值（决定时间轴）
                 "physics_dt": physics_dt,
@@ -1292,6 +1310,9 @@ def stop_capture() -> dict:
         # 决定反算末端指令位姿用哪份 planning URDF。缺了就只能让用户手填。
         "robot_key": _S.get("robot_key", ""),
         "task_key": _S.get("task_key", ""),
+        "planning": _S.get("planning"),
+        "fk_model": _S.get("fk_model"),
+        "fk_model_error": _S.get("fk_model_error"),
         "frames_saved": _S["saved"],
         "physics_steps": _S["step"],
         "steps_skipped": _S["skipped"],

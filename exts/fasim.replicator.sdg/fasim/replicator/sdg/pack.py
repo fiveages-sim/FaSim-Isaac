@@ -272,6 +272,9 @@ def pack_episode(
                 {
                     "kind": "live_capture",
                     "source_session": str(session_dir_p),
+                    "robot_key": robot_key or meta.get("robot_key"),
+                    "task_key": meta.get("task_key"),
+                    "planning": meta.get("planning"),
                     "frames": n,
                     "frame_dt": dt,
                     "every": meta.get("every"),
@@ -367,18 +370,32 @@ def pack_episode(
             if not rk:
                 _log("  提示: 判断不出机器人配置，跳过末端指令位姿反算。"
                      "加上 --robot <key>（对应 configs/<key>/robot.yaml）即可")
-            planning_cfg: dict = {}
-            if rk:
+            planning_cfg: dict = dict(meta.get("planning") or {})
+            if rk and not planning_cfg:
                 try:
                     planning_cfg = dict(load_robot_config(rk).planning or {})
                 except Exception as exc:  # noqa: BLE001
                     _log(f"  WARN 读 {rk}/robot.yaml 失败（用默认 FK 配置）: {exc}")
             # **没有 robot_key 就不要猜 URDF** —— 多机器人场景下拿错模型
             # 算出的末端位姿是错的，比不算更危险。
-            fk = make_fk(planning_cfg, robot_key=rk) if rk else None
+            if meta.get("fk_model_error"):
+                raise ValueError("采集时模型快照失败: " + meta["fk_model_error"])
+            if meta.get("fk_model"):
+                from .episode_context import model_for_episode
+                from .fk import TcpFK
+                model, frames, _ = model_for_episode(session_dir_p / "episode.npz", meta)
+                fk = TcpFK(model, ee_frames=frames)
+            else:
+                fk = make_fk(planning_cfg, robot_key=rk) if rk else None
             if fk is None:
                 _log("  末端指令位姿: 跳过 —— EE 回放将回退实测位姿，会偏 7~9mm")
             else:
+                from .episode_context import snapshot_model
+                pinned = meta.get("fk_model") or snapshot_model(
+                    session_dir_p, fk.urdf_path, fk.ee_frames, selected_at="pack")
+                payload["meta"] = np.array(json.dumps(
+                    {**json.loads(str(payload["meta"])), "fk_model": pinned,
+                     "planning": planning_cfg}, ensure_ascii=False))
                 names = joint_names or [f"j{i}" for i in range(joint_pos.shape[1])]
                 rest: dict[str, np.ndarray] = {}
                 restq: dict[str, np.ndarray] = {}

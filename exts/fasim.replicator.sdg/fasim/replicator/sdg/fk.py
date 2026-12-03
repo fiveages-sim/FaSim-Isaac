@@ -66,12 +66,6 @@ from typing import Any
 
 import numpy as np
 
-#: 兜底：手工 xacro 生成的 URDF（语义相同，但可能不是运控当前用的版本）
-FALLBACK_URDFS = (
-    "/tmp/g1d_urdf/g1d.urdf",
-    "~/g1d_urdf/g1d.urdf",
-)
-
 #: 默认末端 frame 名（与 ``mobile_base_tcp.info`` 的 eeFrame/eeFrame1 一致）
 DEFAULT_EE_FRAMES = {"left": "left_tcp", "right": "right_tcp"}
 
@@ -93,7 +87,8 @@ def find_planning_urdf(
 
     见 robot_common_launch/common/robot_utils.py 的 get_planning_urdf_cache_dir
     与 _planning_urdf_cache_key。hash 依赖 xacro 映射参数，我们无法复算，所以
-    **取 mtime 最新那份** —— 改过配置会生成新 hash，最新的就是当前在用的。
+    **取 mtime 最新那份**。这只是候选，不能证明它是采集时在用的模型；
+    精确复核应使用会话模型快照或显式 URDF。
 
     Args:
         robot_key: 机器人名（缓存目录名）。给定时只在该子目录找。
@@ -103,18 +98,17 @@ def find_planning_urdf(
         URDF 路径；找不到返回 ``None``。
     """
     candidates: list[Path] = []
-    bases: list[Path] = []
-    if cache_dir:
-        bases.append(Path(str(cache_dir)).expanduser())
-    env_dir = os.environ.get("OCS2_PLANNING_URDF_DIR", "").strip()
-    if env_dir:
-        bases.append(Path(env_dir))
-    bases.append(Path("/tmp"))
+    # An explicit cache is authoritative. Do not silently fall back to a
+    # different workspace's /tmp when a configured directory is empty.
+    raw_base = cache_dir or os.environ.get("OCS2_PLANNING_URDF_DIR", "").strip() or "/tmp"
+    bases = [Path(os.path.expandvars(str(raw_base))).expanduser()]
 
     for base in bases:
         if not base.is_dir():
             continue
         # 根目录可能直接是 <...>/planning_urdf，也可能是 <...>/ocs2_ros2
+        if base.name == "planning_urdf" and (cache_dir or not robot_key or robot_key in base.parts):
+            candidates.extend(p for p in base.glob("*.urdf") if p.is_file())
         for pat in (
             "ocs2_ros2/*/planning_urdf/*.urdf",
             "*/planning_urdf/*.urdf",
@@ -133,10 +127,6 @@ def find_planning_urdf(
         # 指定了机器人却找不到 —— **不要**跨机器人回退，否则会拿错 URDF
         # 算出完全错误的末端位姿（多机器人场景下尤其危险）。
         return None
-    for pat in FALLBACK_URDFS:
-        p = Path(pat).expanduser()
-        if p.is_file():
-            return p
     return None
 
 
@@ -156,10 +146,10 @@ def resolve_urdf_from_config(planning: dict[str, Any] | None,
     if raw.lower() in ("none", "off", "disabled", ""):
         return None
     if raw.lower() not in ("auto", "cached", "cache"):
-        p = Path(raw).expanduser()
+        p = Path(os.path.expandvars(raw)).expanduser()
         if p.is_file():
             return p
-        _log(f"WARN planning.urdf 指定的文件不存在: {p}（回退自动查找）")
+        raise FileNotFoundError(f"planning.urdf 指定的文件不存在: {p}")
     return find_planning_urdf(robot_key=robot_key,
                               cache_dir=cfg.get("cache_dir") or None)
 
@@ -171,20 +161,16 @@ def make_fk(planning: dict[str, Any] | None = None,
     采集/转换链路用这个，保证「没配 FK 也不影响其他功能」。
     """
     cfg = dict(planning or {})
-    urdf = resolve_urdf_from_config(cfg, robot_key)
-    if urdf is None:
-        return None
+    urdf = None
     frames = cfg.get("ee_frames") or None
     try:
+        urdf = resolve_urdf_from_config(cfg, robot_key)
+        if urdf is None:
+            return None
         return TcpFK(urdf, ee_frames=frames or None)
     except Exception as exc:  # noqa: BLE001
         _log(f"WARN 构造 FK 失败（{urdf}）: {exc}")
         return None
-    for pat in FALLBACK_URDFS:
-        p = Path(pat)
-        if p.is_file():
-            return p
-    return None
 
 
 # ---------------------------------------------------------------- 数学工具
@@ -790,10 +776,15 @@ def _average_rotation(Rs: list[np.ndarray]) -> np.ndarray:
 # ---------------------------------------------------------------- 离线入口
 
 
-def analyze_episode(path: str | Path, urdf_path: str | Path | None = None) -> dict:
-    """离线体检一个 episode：用 FK 给末端真值。"""
-    fk = TcpFK(urdf_path)
+def analyze_episode(path: str | Path, urdf_path: str | Path | None = None, *,
+                    robot_key=None, ee_frames=None, session_dir=None) -> dict:
+    """Offline model consistency check; base pose may be derived from measurements."""
+    from .episode_context import episode_metadata, model_for_episode
     z = np.load(str(path), allow_pickle=True)
+    model, frames, selection = model_for_episode(
+        path, episode_metadata(z), robot_key=robot_key, urdf=urdf_path,
+        ee_frames=ee_frames, session_dir=session_dir)
+    fk = TcpFK(model, ee_frames=frames)
     names = [str(x) for x in z["joint_names"]]
     q = np.asarray(z["joint_pos"], dtype=np.float64)
 
@@ -824,6 +815,7 @@ def analyze_episode(path: str | Path, urdf_path: str | Path | None = None) -> di
     )
     out: dict[str, Any] = {
         "episode": str(path),
+        "model_selection": selection,
         "frames": int(q.shape[0]),
         "dt_ms": (round(float(np.median(np.diff(z["t"]))) * 1000, 3)
                   if len(z["t"]) > 1 else None),

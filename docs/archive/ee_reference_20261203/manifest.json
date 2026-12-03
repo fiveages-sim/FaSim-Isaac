@@ -1,0 +1,28 @@
+{
+  "common": {
+    "base_commit": "b57d16730f992ea91a03453849fee920182c4071",
+    "tracked_files": [
+      "libraries/ocs2_controller_common/CMakeLists.txt"
+    ],
+    "new_files": [
+      "libraries/ocs2_controller_common/include/ocs2_controller_common/telemetry/EeReferenceCapture.h",
+      "libraries/ocs2_controller_common/src/telemetry/EeReferenceCapture.cpp",
+      "libraries/ocs2_controller_common/test/test_ee_reference_capture.cpp"
+    ]
+  },
+  "wbc": {
+    "base_commit": "c91239ef642f969e34231d2b8440e8b248bdb989",
+    "tracked_files": [
+      "include/ocs2_wbc_controller/WbcCtrlComponent.h",
+      "src/Ocs2WbcController.cpp",
+      "src/WbcCtrlComponent.cpp"
+    ],
+    "new_files": []
+  },
+  "archive_status": "withdrawn; source patches only; not enabled in handover",
+  "patch_sha256": {
+    "sdg-experiment.patch": "0d0a42d44bb632150c90b5ea4a89af9ccb89e904f565f8b6ca169b6797bfb68d",
+    "wbc.patch": "c09f888df08acd4939e0e1ec34e63e31936ab74cbaa267c8d2a6c99c9ca41511",
+    "common.patch": "1bae69b09af5ba892562830ada2d6c7445a22703eaaeb6ef34d790c58f02e454"
+  }
+}

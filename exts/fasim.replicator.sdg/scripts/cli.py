@@ -1517,7 +1517,7 @@ def cmd_diag(args: argparse.Namespace) -> int:
 
     import numpy as np
 
-    path = Path(args.episode).expanduser().resolve()
+    path = Path(args.episode).expanduser().absolute()
     if not path.is_file():
         _log(f"ERROR episode 不存在: {path}")
         _explain_missing_path(path)
@@ -1532,6 +1532,19 @@ def cmd_diag(args: argparse.Namespace) -> int:
     names = [str(x) for x in z["joint_names"]] if "joint_names" in keys else []
     n = int(z["joint_pos"].shape[0]) if "joint_pos" in keys else 0
     verdicts: list[tuple[bool, str]] = []
+    incomplete = []
+    from fasim.replicator.sdg.episode_context import episode_metadata, frames_for_episode
+    metadata = episode_metadata(z)
+    ee_frames = {}
+    for item in getattr(args, "ee_frame", []) or []:
+        side, sep, link = item.partition("=")
+        if not sep or not side or not link:
+            _log("ERROR --ee-frame 应为 side=link，可重复传入")
+            return 1
+        ee_frames[side] = link
+    if not n:
+        _log("ERROR episode 没有可检查的关节帧")
+        return 2
 
     _log("=" * 62)
     _log(f"体检: {path.name}   {n} 帧")
@@ -1548,19 +1561,26 @@ def cmd_diag(args: argparse.Namespace) -> int:
         p = np.asarray(z[pk], dtype=np.float64)
         travel = float(np.linalg.norm(p - p[0], axis=1).max() * 1000)
         line = f"  {side}: travel={travel:7.1f}mm"
-        ok = travel >= 10.0
+        ok = bool(np.isfinite(p).all())
+        if travel < 10.0:
+            line += "  ⚠ 运动小于 10mm；可能静止，不能单凭此判死值"
         if xk in keys:
             x = np.asarray(z[xk], dtype=np.float64)
             xt = float(np.linalg.norm(x - x[0], axis=1).max() * 1000)
             d = np.linalg.norm(p - x, axis=1) * 1000
             line += f"  Xform对照 travel={xt:.1f}mm 差={d.mean():.1f}mm"
-        _log(line + ("   ✅" if ok else "   ❌ 死值"))
+        _log(line + ("   ✅" if ok else "   ❌ 非有限值"))
         verdicts.append((ok, f"{side} 末端 travel={travel:.0f}mm"))
 
     # ---- 2) 与 FK 交叉验证 ----
     _log("\n[2] 末端 vs FK（OCS2 planning URDF 正解）")
     try:
-        fkr = fkmod.analyze_episode(path, urdf_path=args.urdf or None)
+        fkr = fkmod.analyze_episode(path, urdf_path=args.urdf or None,
+            robot_key=getattr(args, "robot", None) or None, ee_frames=ee_frames or None,
+            session_dir=getattr(args, "session_dir", None) or None)
+        _log(f"  模型: {fkr['urdf']}")
+        _log(f"  选择依据: {fkr['model_selection']['source']}")
+        _log(f"  基座: {fkr['base_source']}；该检查是模型一致性对照，不是独立绝对精度测量。")
         v = fkr.get("validate") or {}
         for side, st in (v.get("per_side") or {}).items():
             _log(f"  {side}: 与 FK 差 mean={st.get('mean_mm')}mm "
@@ -1572,6 +1592,7 @@ def cmd_diag(args: argparse.Namespace) -> int:
             verdicts.append((True, "末端与 FK 一致"))
     except Exception as exc:  # noqa: BLE001
         _log(f"  跳过（{type(exc).__name__}: {exc}）")
+        incomplete.append("FK: " + str(exc))
 
     # ---- 3) 关节指令口径 ----
     _log("\n[3] 关节角口径")
@@ -1581,14 +1602,17 @@ def cmd_diag(args: argparse.Namespace) -> int:
         e = np.abs(qa - qc)
         k = int(np.argmax(e.max(axis=0)))
         _log(f"  ✅ 有 joint_pos_cmd（下发目标）")
-        _log(f"  drive 稳态误差: mean={e.mean()*1000:.1f} "
-             f"max={e.max()*1000:.1f} mrad"
+        _log(f"  关节指令↔实测差 ×1000: mean={e.mean()*1000:.1f} "
+             f"max={e.max()*1000:.1f}"
              + (f"（最大 @{names[k]}）" if k < len(names) else ""))
-        # 用这个误差估算末端偏移量级
-        if e.max() > 0.01:
-            _log(f"  → 若回放误用实测值，末端会多偏 ≈ {e.max()*700:.0f}mm "
-                 f"量级（{e.max()*1000:.0f}mrad × 臂长）")
-        verdicts.append((True, "记了 joint_pos_cmd"))
+        for side in ("left", "right"):
+            cmd, actual = f"{side}_cmd_pos", f"{side}_pos"
+            if cmd in keys and actual in keys:
+                err = np.linalg.norm(np.asarray(z[cmd]) - np.asarray(z[actual]), axis=1) * 1000
+                if np.isfinite(err).all():
+                    _log(f"  {side} FK指令↔实测末端距离: mean={err.mean():.1f} max={err.max():.1f}mm（不是回放误差预测）")
+        _log("  关节统计包含运动过程，不能直接当作稳态误差；转动关节单位 rad，移动关节单位 m。")
+        verdicts.append((bool(np.isfinite(qc).all() and np.isfinite(qa).all()), "joint_pos_cmd / joint_pos 有限值"))
     else:
         _log("  ❌ 没有 joint_pos_cmd —— 回放只能用实测值，"
              "末端会多叠一次稳态误差")
@@ -1603,8 +1627,8 @@ def cmd_diag(args: argparse.Namespace) -> int:
         jitter = float(np.abs(dt - med).max() * 1000)
         _log(f"  dt(median)={med*1000:.2f}ms  抖动 max={jitter:.2f}ms  "
              f"总时长={t[-1]:.2f}s")
-        ok = jitter < 1.0
-        verdicts.append((ok, f"时间轴抖动 {jitter:.1f}ms"))
+        ok = bool(np.isfinite(t).all() and np.all(dt > 0) and jitter < 1.0)
+        verdicts.append((ok, f"时间轴递增且抖动 {jitter:.1f}ms"))
 
     # ---- 5) 末端与交互物体的接近关系（若有物体位姿） ----
     # 判据不能用绝对距离：tcp 通常是**法兰**，实际夹持点在指尖前方几厘米，
@@ -1644,8 +1668,7 @@ def cmd_diag(args: argparse.Namespace) -> int:
             # 接近量取决于随机初态、TCP偏移和任务角色，仅供观察，不能判数据损坏。
             if not ok:
                 _log("    提示仅供人工复核；不计入数据完整性失败，也不代表任务失败。")
-        _log("  注: tcp 通常是法兰，实际夹持点在指尖前方，"
-             "真抓到物体时距中心 10-15cm 属正常")
+        _log("  注: TCP 到夹持点的偏移由机器人定义决定，距离提示不能代替任务成功判定。")
 
     # ---- 6) 物体位姿（rigid 读取的健全性） ----
     objs = sorted(k for k in keys if k.startswith("obj/") and k.endswith("_pos"))
@@ -1660,20 +1683,21 @@ def cmd_diag(args: argparse.Namespace) -> int:
                 verdicts.append((False, f"{label} 位姿全 NaN"))
                 continue
             travel = float(np.linalg.norm(p[good] - p[good][0], axis=1).max() * 1000)
-            # 架子类应该是静态的（不该被手带走）；试管会被移动
-            static_hint = any(t in label.lower() for t in ("rack", "table", "stand"))
-            if static_hint and travel > 50.0:
-                _log(f"  {label}: travel={travel:.1f}mm  ⚠ 静止物体被移动了")
-                verdicts.append((False, f"{label} 不该移动却动了 {travel:.0f}mm"))
-            else:
-                _log(f"  {label}: travel={travel:.1f}mm  "
-                     f"NaN={int((~good).sum())} 帧  ✅")
-                verdicts.append((True, f"{label} travel={travel:.0f}mm"))
+            missing = int((~good).sum())
+            _log(f"  {label}: travel={travel:.1f}mm  NaN={missing} 帧" + ("  ✅" if not missing else "  ❌"))
+            verdicts.append((not missing, f"{label} 位姿完整性"))
 
     # ---- 7) 相机数据 ----
-    frames_dir = Path(args.episode).expanduser().resolve().parent / "frames"
-    if frames_dir.is_dir():
-        _log("\n[7] 相机数据")
+    _log("\n[7] 相机数据")
+    try:
+        frames_dir = frames_for_episode(path, metadata,
+            session_dir=getattr(args, "session_dir", None), frames_dir=getattr(args, "frames_dir", None))
+        _log(f"  原始帧目录: {frames_dir}")
+    except Exception as exc:
+        frames_dir = None
+        _log(f"  未完成: {exc}")
+        incomplete.append("相机: " + str(exc))
+    if frames_dir is not None:
         try:
             from importlib import util as _ilu
 
@@ -1683,8 +1707,15 @@ def cmd_diag(args: argparse.Namespace) -> int:
                 raise RuntimeError("无法加载 camera_shots")
             _mod = _ilu.module_from_spec(_spec)
             _spec.loader.exec_module(_mod)
-            _files = _mod.load_frame_paths(frames_dir.parent)
-            _cams = _mod.available_cameras(_files)
+            _files = sorted(frames_dir.glob("frame_*.npz"))
+            if not _files:
+                raise ValueError("相机帧目录为空")
+            if path.name == "episode.npz" and len(_files) != n:
+                verdicts.append((False, f"原始帧文件数 {len(_files)} 与完整 episode 的 {n} 帧不一致"))
+            _cams = set(_mod.available_cameras(_files))
+            _cams.update(c if isinstance(c, str) else c["name"] for c in metadata.get("cameras", []))
+            _cams.update(k[:-2] for k in keys if k.endswith("_K"))
+            _cams = sorted(_cams)
             if not _cams:
                 _log("  ⚠ 帧里没有相机图像（采集时没选 camera）")
                 verdicts.append((False, "没有相机数据"))
@@ -1697,13 +1728,12 @@ def cmd_diag(args: argparse.Namespace) -> int:
                     line += (f"  深度 {rep['depth_min']}~{rep['depth_max']}m "
                              f"无效 {rep['depth_invalid_frac']*100:.2f}%")
                 _log(line)
-                if rep["warnings"]:
-                    for w in rep["warnings"]:
-                        _log(f"    ✗ {w}")
-                    verdicts.append((False, f"相机 {_cam}: {w}"))
-                else:
-                    _log("    ✅ 量化检查通过")
-                    verdicts.append((True, f"相机 {_cam} 正常"))
+                _log(f"    RGB 有效 {rep['frames']}/{rep['expected_frames']}；深度 {rep['depth_frames']} 帧；相邻完全相同 {rep['identical_adjacent_pairs']} 对")
+                for warning in rep["warnings"]:
+                    _log(f"    ⚠ 画面提示（需人工判断）: {warning}")
+                for error in rep["errors"]:
+                    _log(f"    ✗ {error}")
+                verdicts.append((not rep["errors"], f"相机 {_cam} 数据完整性"))
                 # 内参：优先看 episode（pack 会搬），没有就看 frames/ 里的原始帧
                 kk = f"{_cam}_K"
                 if kk in keys:
@@ -1736,6 +1766,7 @@ def cmd_diag(args: argparse.Namespace) -> int:
                         _log(f"    内参: 缺失（该会话采集时没记 camera_params）")
         except Exception as exc:  # noqa: BLE001
             _log(f"  跳过（{type(exc).__name__}: {exc}）")
+            incomplete.append("相机: " + str(exc))
 
     # ---- 总结 ----
     _log("\n" + "=" * 62)
@@ -1744,10 +1775,15 @@ def cmd_diag(args: argparse.Namespace) -> int:
         _log("结论: 发现问题")
         for r in bad:
             _log(f"  ✗ {r}")
+    elif incomplete:
+        _log("结论: 已执行的完整性检查通过，但检查未完成")
     else:
-        _log("结论: 全部通过 ✅")
+        _log("结论: 已执行的数据完整性检查通过；任务效果需单独验收")
+    for reason in incomplete:
+        _log(f"  未完成: {reason}")
     _log("=" * 62)
-    return 0 if not bad else 2
+    z.close()
+    return 2 if bad else (3 if incomplete else 0)
 
 
 def cmd_fk(args: argparse.Namespace) -> int:
@@ -2659,8 +2695,12 @@ def build_parser():
     dg.add_argument("episode", help="episode.npz")
     dg.add_argument(
         "--urdf", default="",
-        help="planning URDF；默认自动找 /tmp/ocs2_ros2/*/planning_urdf/*.urdf",
+        help="显式覆盖 planning URDF；默认用会话模型快照或该机器人的 planning 配置",
     )
+    dg.add_argument("--robot", default="", help="覆盖机器人配置 key；默认用会话/批次记录")
+    dg.add_argument("--session-dir", default="", help="原始会话目录（含 session.json/frames）")
+    dg.add_argument("--frames-dir", default="", help="直接指定相机 frame_*.npz 目录，优先于自动路径")
+    dg.add_argument("--ee-frame", action="append", default=[], help="覆盖末端 frame，side=link，可重复")
     dg.set_defaults(func=cmd_diag)
 
     dr = sub.add_parser(

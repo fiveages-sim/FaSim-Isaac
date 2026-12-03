@@ -229,16 +229,24 @@ def check_frames(files: list[Path], camera: str) -> dict:
     means: list[float] = []
     stds: list[float] = []
     uniq: list[int] = []
-    depth_stats: list[tuple[float, float, int]] = []
+    depth_stats: list[tuple[float, float, int, int]] = []
+    missing = unreadable = identical = 0
+    previous = None
     size_mismatch = 0
     for f in files:
         try:
             with np.load(f, allow_pickle=False) as z:
                 rk = f"{camera}_rgb"
                 if rk not in z.files:
+                    missing += 1
                     continue
                 a = np.asarray(z[rk])
+                if a.ndim != 3 or a.shape[2] not in (3, 4) or not a.size or not np.isfinite(a).all():
+                    raise ValueError("invalid RGB shape or values")
                 rgb = a[..., :3] if a.ndim == 3 else a
+                if previous is not None and np.array_equal(previous, rgb):
+                    identical += 1
+                previous = rgb.copy()
                 means.append(float(rgb.mean()))
                 stds.append(float(rgb.std()))
                 # 唯一色数（粗估）—— 全黑/全白会非常小
@@ -253,14 +261,18 @@ def check_frames(files: list[Path], camera: str) -> dict:
                     depth_stats.append((
                         float(d[good].min()) if good.any() else float("nan"),
                         float(d[good].max()) if good.any() else float("nan"),
-                        int((~good).sum()),
+                        int((~good).sum()), int(d.size),
                     ))
         except Exception:  # noqa: BLE001
+            unreadable += 1
+            previous = None
             continue
 
     out: dict = {
         "camera": camera,
-        "frames": len(means),
+        "frames": len(means), "expected_frames": len(files),
+        "missing_rgb": missing, "unreadable_frames": unreadable,
+        "identical_adjacent_pairs": identical, "depth_frames": len(depth_stats),
         "rgb_mean": round(float(np.mean(means)), 1) if means else None,
         "rgb_mean_range": [round(min(means), 1), round(max(means), 1)] if means else None,
         "rgb_std_mean": round(float(np.mean(stds)), 1) if stds else None,
@@ -268,14 +280,17 @@ def check_frames(files: list[Path], camera: str) -> dict:
         "rgb_depth_size_mismatch": size_mismatch,
     }
     if depth_stats:
-        arr = np.array([[a, b, c] for a, b, c in depth_stats], dtype=np.float64)
+        arr = np.asarray(depth_stats, dtype=np.float64)
         out["depth_min"] = round(float(np.nanmin(arr[:, 0])), 3)
         out["depth_max"] = round(float(np.nanmax(arr[:, 1])), 3)
         out["depth_invalid_frac"] = round(
-            float(np.nanmean(arr[:, 2]) / max(1, arr[:, 2].max() + 1)), 4
+            float(arr[:, 2].sum() / max(1, arr[:, 3].sum())), 4
         )
     # 结论
     warns = []
+    errors = []
+    if missing or unreadable or not means:
+        errors.append(f"RGB 缺失 {missing} 帧，损坏 {unreadable} 帧，有效 {len(means)}/{len(files)}")
     if out["rgb_mean"] is not None:
         if out["rgb_mean"] < 1.0:
             warns.append("画面几乎全黑")
@@ -286,8 +301,11 @@ def check_frames(files: list[Path], camera: str) -> dict:
         rng = out["rgb_mean_range"]
         if rng and abs(rng[1] - rng[0]) < 0.5:
             warns.append("所有帧亮度几乎相同（画面可能冻结）")
+    if 0 < len(depth_stats) < len(means):
+        errors.append(f"深度缺失 {len(means) - len(depth_stats)} 帧")
     if size_mismatch:
-        warns.append(f"RGB 与深度尺寸不一致（{size_mismatch} 帧）")
+        errors.append(f"RGB 与深度尺寸不一致（{size_mismatch} 帧）")
+    out["errors"] = errors
     out["warnings"] = warns
     return out
 

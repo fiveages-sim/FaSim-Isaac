@@ -7,6 +7,7 @@ top-level layer is plain YAML.
 from __future__ import annotations
 
 from pathlib import Path
+import os
 from typing import Any
 
 import yaml
@@ -55,9 +56,22 @@ def _robot_dir(robot_key: str, config_root: Path) -> Path:
     return path
 
 
+def planning_paths(planning: dict, config_file: Path) -> dict:
+    """Resolve configurable filesystem paths relative to their YAML, not cwd."""
+    result = dict(planning or {})
+    for key in ("urdf", "cache_dir"):
+        value = str(result.get(key) or "")
+        if not value or (key == "urdf" and value.lower() in ("auto", "cached", "cache", "none", "off", "disabled")):
+            continue
+        path = Path(os.path.expandvars(value)).expanduser()
+        result[key] = str(path if path.is_absolute() else config_file.parent / path)
+    return result
+
+
 def load_robot_config(robot_key: str, config_root: Path | None = None) -> RobotSpec:
     root = config_root or CONFIG_ROOT
     raw = _read_yaml(_robot_dir(robot_key, root) / "robot.yaml")
+    planning = planning_paths(raw.get("planning") or {}, root / robot_key / "robot.yaml")
     try:
         return RobotSpec(
             robot_key=str(raw.get("robot_key") or robot_key),
@@ -73,11 +87,11 @@ def load_robot_config(robot_key: str, config_root: Path | None = None) -> RobotS
                 for k, v in (raw.get("ee_links") or {}).items()
             },
             planning={
-                "urdf": str((raw.get("planning") or {}).get("urdf") or "auto"),
-                "cache_dir": str((raw.get("planning") or {}).get("cache_dir") or ""),
+                "urdf": str(planning.get("urdf") or "auto"),
+                "cache_dir": str(planning.get("cache_dir") or ""),
                 "ee_frames": {
                     str(k): str(v)
-                    for k, v in ((raw.get("planning") or {}).get("ee_frames") or {}).items()
+                    for k, v in (planning.get("ee_frames") or {}).items()
                 },
             },
             gripper_joints=tuple(str(j) for j in (raw.get("gripper_joints") or ())),

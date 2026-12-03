@@ -803,3 +803,9 @@ SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `alig
 首次采集误判时先看 session.json 的 done_checker 是否启用，再用录制物体位姿复算原判据；不能直接放宽阈值或仅凭编排退出码标成功。修改采集模块后重启 Isaac，让冷启动路径重新加载。工具异常也要区别数据损坏与诊断启发式误报。
 
 附加操作：[批量处理、删除和历史归档](SDG_BATCH_MAINTENANCE.md)。方案讨论：[EE 指令记录与双足改进](SDG_EE_AND_HUMANOID_OPTIONS.md)，不属于已验证部署步骤。
+
+## 附录 B：诊断修正与历史方案
+
+当前交接版本继续使用 `joint_pos_cmd → FK → EE 指令`，不需要修改运控 common/WBC 来采集参考。URDF 模型快照、按机器人选择模型、相机帧目录及 diag 统计修复保留，详见 [SDG 数据诊断](SDG_DIAGNOSTICS.md)。
+
+[控制器内部 EE 参考采集归档](SDG_CONTROLLER_EE_REFERENCE_ARCHIVE.md) 记录一种已在 G1D 动作采集中验证过的方案，含源码补丁与限制；运行代码已撤回，不属于安装步骤，也不要按历史说明开启 controller_reference。
