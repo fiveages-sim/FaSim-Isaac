@@ -1,6 +1,6 @@
 ---
 name: fasim-sdg-onboarding
-description: 对 FaSim SDG、Isaac 内置运控、motion-generation 和 LeRobot 采训推做环境问诊、接入配置及验收；适用于同组交接、已有部分环境、新机器人适配和数据闭环排查。
+description: 对 FaSim SDG、Isaac 内置运控、motion-generation 和 LeRobot 采训推做环境问诊、接入配置及验收；适用于同组交接、已有部分环境、从已有仿真场景以配置接入新机器人任务（含项目级编排）和数据闭环排查。
 ---
 
 # SDG 接入与交接
@@ -22,11 +22,14 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 
 脚本不安装、不切分支、不 source 配置、不启动 ROS。`submodule status` 的 `+` 只是 gitlink 差异，另查子模块源码状态。目录存在不代表包可导入或服务可用。
 
+新机器人／新项目接入时，必须继续读取 [配置接入工作流](references/new-project.md)。先补齐任务意图、当前手型、控制模式、是否允许底盘参与、目标物体/抓放点及成功条件；不能仅因已有 USD 就假定动作语义。默认只修改本任务 YAML、项目资产配置和本机路径配置；缺能力时报告缺口，不自动改公共源码。
+
 ## 按缺口读资料
 
 | 当前缺口 | 只读相关材料 |
 |---|---|
 | 分支／依赖／启动配置不清楚 | [环境检查](references/environment.md) |
+| 已建新场景，需要生成项目内编排包并接 SDG（例如 W2） | [配置接入工作流](references/new-project.md)，再按缺口读 integration |
 | 同事运控已完成，尚未接内部节点、SDG 或编排 | [接入与验收 A—C](references/integration.md) |
 | 环境已配好，需要日常菜单操作／批次管理 | [交互操作交接](references/interactive.md) |
 | 批量采集、数据转换、ACT 或在线推理 | [采训推与快速验证](references/training-inference.md) |
@@ -40,12 +43,12 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 ## 修改顺序与接口约定
 
 1. **优先配置**：本机覆盖 → 新机器人 SDG 包 → 新机器人编排 YAML／资产 variant → description 和 info。复用已有 controller/interface；不为换路径、帧名或机型增加源码分支。
-2. 只有当前 schema／接口不能表达需求时才改源码，并说明缺口与回归范围。例如新任务成功判据、含固定旋转的 TCP offset 目前尚未完全配置化，不虚构不存在的配置键。
+2. 当前 schema／接口不能表达需求时，先说明缺口与回归范围；配置接入任务不自动转为源码开发，只有用户另行授权才改源码。例如新任务成功判据、含固定旋转的 TCP offset 目前尚未完全配置化，不虚构不存在的配置键。
 3. 当前主线：`ROS=fiveages` 内部 `ROS2ControlLaunch`，xacro `isaac_sim` → `IsaacSimSystem`。不再对同一机器人启动外部 controller manager。资产根和 articulation 根可能不同。
 4. SDG 用 Replicator／仿真状态采集；CLI → Isaac 为 Unix socket，编排／推理 → 运控和仿真查询为 ROS。分别排查，不把话题录制教程当作 SDG 实现。
 5. SDG 与编排是两套配置；核对 robot/task key、物体 prim、坐标系和 skill 注册。SDG 启动编排保留 `--no-reset --no-ensure-ros2-stack`。
 6. `joint_pos` 是观测，`joint_pos_cmd` 是目标。实测末端用动态刚体＋TCP，指令末端由匹配的 planning URDF 做 FK。基座运动、四元数顺序和夹爪语义必须与部署一致。
-7. 当前 `done_when` 为插管几何判据，成功会锁存；人工检查收尾是否破坏结果。编排退出 0 不能当成功标签。G1 的实验性 `align_segments`／无反馈超时补丁已回退，不写成必需功能。
+7. 当前 `done_when` 为插管几何判据，成功会锁存；人工检查收尾是否破坏结果。编排退出 0 不能当成功标签。G1 已启用可选 `feedback_step`/`feedback_gain` 插入反馈；旧 `align_segments`／无反馈超时实验仍已回退，两者不要混淆。
 8. 编排 `.venv` 与 LeRobot `.venv-train` 分离；新电脑不依赖残留的 LeRobot editable 子模块。训练／离线导出清理进程 `PYTHONPATH`，在线推理 source ROS 并检查实际 NumPy 路径、禁用 cv_bridge。
 
 保留已有改动；不自动 reset、stash、更新全部子模块或把开发分支改成 main。子模块按团队指定分支记录 SHA；更新到同一分支最新和向 main 合并是不同动作。父仓不能 fast-forward 时不强推或重置，用有针对性的兼容修改与回归报告说明 merge 潜力。
@@ -59,7 +62,7 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 
 已有同机、同配置的有效验收可复用；目标只到 B 就不擅自开始批量采集、训练或实机控制。没有启动 Isaac 就标“静态／离线验证，运行验收待做”。
 
-交付时给出修改文件、实际检查及结果、未完成运行验收、下一条可复制命令。只做诊断时给下一步建议，不修改源码。默认不提交、不推送；远端文档写入另以用户授权为准。
+交付时给出修改文件、实际检查及结果、未完成运行验收、下一条可复制命令。新项目另在项目内记录 `SDG_ONBOARDING.md`，包含目标、配置映射、控制/坐标约定、验证证据及下一步，供新对话直接接手。只做诊断时给下一步建议，不修改源码。默认不提交、不推送；远端文档写入另以用户授权为准。
 
 ### 本机路径与迁移后复检
 

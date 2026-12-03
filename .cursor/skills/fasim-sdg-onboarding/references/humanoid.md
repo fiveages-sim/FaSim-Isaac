@@ -8,7 +8,7 @@
 
 ## 仓库与版本
 
-`robot-policy-deployment` 独立仓库 main；本机 `8c0578137073` 另有控制脚本和 Unitree runner 未提交修改。新电脑须确认这些修复已交付，不能只报 HEAD 相同就声称复现。
+`robot-policy-deployment` 独立仓库 main；本轮核对为 `d6253cc`（G1优化），工作区干净但本地比跟踪远端领先 1 提交。新电脑须确认远端包含该提交，不能只 clone 旧 main 就声称复现。
 
 外部 Python 3.11／uv／ONNX Runtime，TCP `127.0.0.1:18791`，不需要 ROS。Isaac 侧由行为脚本提供服务，不另起控制器 Python 进程。脚本模型路径以该仓库为根解析。
 
@@ -30,7 +30,7 @@ env -u PYTHONPATH uv run --locked python -m g1_policy_deployment.policies.unitre
 
 飞书后续记录修复了 physics-view 重建时的重附着、观测中手臂运动干扰和手动 Stop 后锁定，均需核对实际工作区代码。不能复制早期“尚未修”的段落当现状。
 
-composer 的 `align_segments` 和 interface 的超时实验已回退；保留的是 SDG 的逐帧基座 FK、失败轮排除及 HOME 兜底。当前仍可能出现交接掉管、无反馈超时、单次 replan 对机体漂移敏感。记录漂移与任务结果，不把调松成功阈值当成精度修复。
+旧 `align_segments` 和 interface 超时实验已回退；当前独立实现为 composer 可选反馈插入。G1 项目在孔口上方 1 cm 检查，至多两次残差修正（gain=0.45），一次下探后验收到位才松爪。资产 resetOnStop 已统一；interface 按 TF 边判时间回退。它不是控制周期级 world 保持，站立晃动仍存在。G1 任务失败保存后停止批次，不自动 HOME；恢复 room 初态后再继续。其他任务默认恢复行为不变。
 
 G1 已验证到编排／采集；不能把 G1D 的 ACT 成功记录套给它。训练和部署必须保持站立策略、机体漂移及坐标语义一致。
 
@@ -46,8 +46,8 @@ cd ~/FaSim-Isaac
   --rounds 1 --every 10 --camera all --no-export
 ```
 
-分别报告站立运行、动作执行、采集完整、任务几何成功四项。此次目标允许最后一项失败，不允许卡住或伪造成功标签。基础运行证据见仓库 `docs/G1_SDG_RETEST_20261202.md`；后续 [倾斜与 TF 审计](../../../../docs/G1_EE_FRAME_AUDIT_20261203.md) 发现时间轴偏移和世界目标一次转换问题，尚未修复，排障时优先检查。物理视图失效导致的 runner 中断也不能写成已经根治。相关方案见 [后续开发](../../../../docs/SDG_NEXT_DEVELOPMENT.md)，属于附加模块，不改变部署主线。
+分别报告站立运行、动作执行、采集完整、任务几何成功四项。是否要求任务成功以本次用户目标为准，不把旧测试允许失败的范围套到新任务。基础运行证据见仓库 `docs/G1_SDG_RETEST_20261202.md`；后续 [倾斜与 TF 审计](../../../../docs/G1_EE_FRAME_AUDIT_20261203.md) 记录的是早期时间轴偏移与世界目标一次转换问题；后续 TF 修复与反馈插入见 [最新验证](../../../../docs/G1_TF_INSERT_VALIDATION_20261203.md)。时间轴修复已落地，持续 world 保持仍未实现。物理视图失效导致的 runner 中断也不能写成已经根治。相关方案见 [后续开发](../../../../docs/SDG_NEXT_DEVELOPMENT.md)，属于附加模块，不改变部署主线。
 
 ## 新电脑的仓库位置
 
-将 `git@github.com:fiveages-sim/robot-policy-deployment.git` 拉到 `$HOME/robot-policy-deployment`，FaSim 放 `$HOME/FaSim-Isaac`，保持同级目录和仓库名。G1场景使用跨仓库相对脚本绑定，改目录布局才需要调整绑定。仍须确认拿到了本机已验证的站立修复，不能只 clone 尚未包含修复的远程 main 就宣称交付完成。Sinopec 动作任务现位于 project 的 `motion/G1/task_configs`；共享接口留在 lerobot 中。
+将 `git@github.com:fiveages-sim/robot-policy-deployment.git` 拉到 `$HOME/robot-policy-deployment`，FaSim 放 `$HOME/FaSim-Isaac`，保持同级目录和仓库名。G1场景使用跨仓库相对脚本绑定，改目录布局才需要调整绑定。仍须确认远端包含本机已验证的 d6253cc，未发布时由仓库负责人交付对应提交。Sinopec 动作任务现位于 project 的 `motion/G1/task_configs`；共享接口留在 lerobot 中。

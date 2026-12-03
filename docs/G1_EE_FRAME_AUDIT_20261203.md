@@ -1,5 +1,7 @@
 # G1 EE 与站立姿态实测（2026-12-03）
 
+后续进展见 [TF 修复与分段插入验证](G1_TF_INSERT_VALIDATION_20261203.md)：本页保留早期诊断记录，其中“尚未修复”描述的是当时状态。
+
 本轮仅诊断，没有改运控、任务或站立策略代码。最后主动退出站立 runner，Isaac 日志确认 `Session drive parameters restored; simulation remains paused`。编排动过物体，下一轮需恢复任务初态。
 
 ## 实测与限制

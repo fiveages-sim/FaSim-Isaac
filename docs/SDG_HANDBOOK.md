@@ -1,6 +1,8 @@
 # SDG 数据平台部署与交接手册
 
-版本：v1.0，2026-12-03（交互批次版）。主线：G1D 类轮式人形机器人，从环境配置到 ACT 仿真闭环。
+版本：v1.1，2026-12-03（配置接入与小批量验收版）。主线：G1D 类轮式人形机器人，从环境配置到 ACT 仿真闭环。
+
+最新回归：G1、G1D 各两轮一键采集通过，数据检查见 [本版验收](SDG_RELEASE_QA_20261203.md)；其中 G1D 第一轮目标架被推移，保留作诊断样本，暂不作为标准训练示范。G1 反馈插入是任务层修正，不代表持续世界系控制或 ACT 已验收。
 
 本文面向已经有一部分仓库、机器人资产或运控的开发者。先判断缺哪一层，再从对应章节开始。新电脑按第 1—12 节执行；接新机器人重点看第 3—8 节；双足机器人另读第 13 节。已有配置先检查，不要重新安装整套环境。
 
@@ -11,6 +13,7 @@
 | 你要做什么 | 查哪一节 |
 |---|---|
 | 新电脑部署／已有环境问诊 | 0—2 |
+| 新对话通过 skill 接入已有新场景 | 0.1，按配置工作流推进 |
 | 新机器人资产、description、内部运控 | 3—5 |
 | 注册 SDG 任务、选择机器人／任务／批次 | 6 |
 | 项目级编排配置与一键启动 | 7—8 |
@@ -21,7 +24,7 @@
 | 双足站立与控制权 | 13 |
 | 故障、历史实测、待开发方案 | 14 与附录 A |
 
-环境已经通过 skill 验收后，日常从第 6 节的菜单入口开始；不需要每次重跑安装、编译或全部排查命令。各节“交互操作”与原有命令并列，菜单按名称查找，不依赖可能变化的序号。本版只归档已有功能；控制器内部 EE 记录、G1 世界系持续补偿尚未实现。
+环境已经通过 skill 验收后，日常从第 6 节的菜单入口开始；不需要每次重跑安装、编译或全部排查命令。各节“交互操作”与原有命令并列，菜单按名称查找，不依赖可能变化的序号。当前运行继续使用 FK 指令标签；控制器内部 EE 记录方案已撤回归档。G1 世界系持续补偿未实现，可选分段反馈插入已落地。
 
 ## 0. 先确定目标和当前状态
 
@@ -46,6 +49,16 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 
 此命令不安装、不切分支、不启动机器人。静态文件齐全后，还要完成后面的运行验收。
 
+### 0.1 在新对话中接入自己的任务场景
+
+Cursor 中调用 `.cursor/skills/fasim-sdg-onboarding/SKILL.md`；其他智能体也可以直接读取该文件。不要求带入旧聊天记录。可使用下面的任务描述，填写已知信息，未知项交给 skill 先检查：
+
+> 使用 fasim-sdg-onboarding。已有场景在 `<project>/env/<model>/room.usda`，机器人是 W2（说明实际手型），运控使用 `<workspace>`。目标是让机器人完成 `<任务步骤与成功条件>`，并通过 SDG 菜单采两轮。先只读问诊，判断缺哪些配置；复用现有全身运控与编排技能，在 project 内创建任务包并接入 SDG。只做配置接入，不修改公共源码。交付项目内的接入状态记录和下一步菜单操作。
+
+智能体应先核对版本、场景、控制权、frame/TCP、相机与物体，再补问任务意图和底盘是否参与；不应直接重装环境或复制 G1 的数值。具体目录、已有编排技能的发现、静态加载与分层验收见 [新项目配置工作流](../.cursor/skills/fasim-sdg-onboarding/references/new-project.md)。项目内 `SDG_ONBOARDING.md` 保存配置映射、通过项和未完成项，下一次对话据此继续。
+
+接入能否完全靠配置取决于当前能力。普通既有技能组合可以；当前 done_when 只支持特定插管几何检测。其他任务可先做手动采集/编排和人工验收，不能伪装成已具备自动成功检测，也不为完成接入擅自改平台代码。
+
 ## 1. 拉取仓库并核对分支
 
 ### 1.1 新电脑拉取
@@ -66,19 +79,22 @@ git clone -b main git@github.com:fiveages-sim/fa-py-libraries.git
 
 | 仓库／目录 | 配套分支 | 本机基线 SHA（缩写） |
 |---|---|---|
-| FaSim-Isaac | `feature/ros2-control-node` | `38fcecf71330`（本版文档提交前的功能基线） |
-| FaSim 的 `robots` | `feature/fix-newton` | `73e7f49e3f9b`，仍有本地子模块差异 |
-| `environment/fa-project-usd` | `feature/sinopec-test-tube-picking` | `1b9ef358b128` |
-| lerobot_ros2 | `feature/uv` | `49878618c5ef` |
+| FaSim-Isaac | `feature/ros2-control-node` | `38bbe032059e`（本版文档提交前的功能基线） |
+| FaSim 的 `robots` | `feature/fix-newton` | `8e973dc070b9`，仍有本地子模块差异 |
+| `environment/fa-project-usd` | `feature/sinopec-test-tube-picking` | `edbd514f56d1` |
+| lerobot_ros2 | `feature/uv` | `fc7c7c832ed9` |
+| lerobot 的 composer | `main` | `0f01ee4d048a` |
+| lerobot 的 interface | `main` | `a25080607823`（含远程融合） |
+| G1 站立策略 robot-policy-deployment | `main` | `d6253cc`（本地领先跟踪远端 1 提交） |
 | ros2_ws | `main` | `9723c3692c14` |
 | `src/arms_ros2_control` | `main` | `b57d16730f99`，有本地差异 |
 | `src/ocs2_ros2` | `ros2` | `c6dd39476e29` |
 | `src/robot-descriptions` | `feature/agilex` | `ba515d8ad919`，有本地差异 |
 | description 的 `humanoid/Unitree` | `feature/g1-isaac-control` | `c5aff8051fdd` |
-| description 的 `common` | `main` | `b0f09ab98691` |
+| description 的 `common` | `main` | `0e8d624e7b1f` |
 | `ocs2_wbc_controller` 嵌套子模块 | `main` | `c91239ef642f` |
 
-上表为 2026-12-03 本机快照，不代表这些提交及嵌套改动已经全部推送。Unitree description 的 `c5aff8051fdd` 之上仍有本地改动，ros2_ws 父仓也有差异。交接人应核对实际发布的 SHA／补丁；只 push 两个父仓不能自动发布其他仓库中的修改。
+上表为本版文档提交前的功能快照，不代表这些提交及嵌套改动已全部推送。Unitree description 的 c5aff8051fdd 之上仍有 mobile_base_tcp.info 本地修复，ros2_ws 父仓也有差异；本轮不处理这些仓库。robots 的其他机型嵌套改动保留，不属于 G1 交付。交接人须核对实际发布 SHA/补丁；先发布所需子仓/独立仓，再发布父仓指针，只 push 两个父仓不会自动发布依赖。
 
 FaSim 用 `bash init.sh` 的“初始化仓库”菜单选择所需资产，包括 `robots`、`environment/fa-project-usd` 和场景引用的环境库。私有项目资产不一定在默认勾选范围内。初始化后，在干净的新目录切换分支：
 
@@ -97,7 +113,7 @@ git submodule status --recursive
 
 这只把同一开发分支快进到远端提交，不合入 main。已有本地开发提交或未提交资产时先核对差异，不能强制覆盖。分支不存在时使用 `git switch --track origin/对应分支`。`submodule status` 的 `+` 是实际 HEAD 与父仓 gitlink 不同，源码是否有改动要进入子模块另查。
 
-lerobot 的 interface、composer 按父仓 gitlink 初始化。不要执行“所有子模块更新到 main”来修复 SDG 环境。本次记录中的 interface／composer 实验补丁已经回退，不需要手工补回。
+lerobot 的 interface、composer 按父仓 gitlink 初始化。不要执行“所有子模块更新到 main”来修复 SDG 环境。旧 align_segments／超时实验已回退；当前需要父仓记录的 interface TF 修复与 composer 可选反馈插入版本，不要把两代实现混淆。
 
 **通过标准**：仓库可访问、LFS 文件不是指针文本、场景引用存在、关键嵌套仓库版本已记录。
 
@@ -406,7 +422,7 @@ for name in ['robot.fsm_command', 'single_arm.pick', 'single_arm.insert']:
 PY
 ```
 
-已有技能优先由 YAML 组合。新能力才新增函数、注册并导入。详细字段看 composer 的 `docs/ROBOT_CONFIG.md`、`TASK_CONFIG_YAML.md`、`SKILLS_REFERENCE.md`。
+已有技能优先由 YAML 组合。配置接入过程中若缺少能力，先报告缺口；新增函数、注册与导入属于另行授权的开发。详细字段看 composer 的 `docs/ROBOT_CONFIG.md`、`TASK_CONFIG_YAML.md`、`SKILLS_REFERENCE.md`。
 
 SDG 与编排是两套配置。SDG 的任务 YAML 用 `motion` 段显式指定项目，workspace 相对 FaSim 仓库根解析，也可用绝对路径或已设置的环境变量：
 
@@ -444,7 +460,7 @@ motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sino
   --no-reset --no-ensure-ros2-stack
 ```
 
-**验收 B**：完整任务动作、抓取、交接、插入、归位都正常。编排退出码 0 不等于物理任务成功；当前 composer 曾吞异常返回 0，SDG 以完成判据兼容这个问题。
+**验收 B**：完整任务动作、抓取、交接、插入、归位都正常。编排退出码 0 不等于物理任务成功；旧 composer 曾吞异常返回 0；当前已传播异常，物理任务仍以完成判据和画面验收。
 
 **交互操作**：主菜单 → 环境自检；再进入“一键起编排” → “只预检”。确认 workspace、机器人和任务对应后，选择“前台运行”观察输出，或“后台运行”并保留日志路径。未开启采集时菜单会确认是否仍执行，做验收 B 可以执行。编排结束不自动恢复物体初态，下次测试先检查现场。
 
@@ -517,9 +533,13 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
 1. 仿真和运控已启动，物体处于可信初态；选择本机器人任务的新批次，核对 act_train、every 和默认轮数。
 2. 主菜单 → 一键数采。核对任务绑定和实际原始数据目录，首次填 2 轮，确认开头／末尾保留时间，再确认开始。
 3. 程序逐轮随机化、采集和编排，结束后裁剪／打包。快捷菜单默认保留全部 raw，不自动导出 LeRobot。自动 HOME 属于任务流程，不等于重置整个场景。
-4. 查看“采集完成”和“任务判定成功”两个结果，再检查每轮 session.json、collection_时间.json 及画面。进入数据工具验收，之后才扩大批次或导出。
+4. 查看“采集/保存完成”和“任务判定：成功／失败／未判定”两个结果，再检查每轮 session.json、motion.log、批次 collection_时间.json 及画面。进入数据工具验收，之后才扩大批次或导出。
 
 批次参数在当前菜单及其子进程生效。另开终端直接运行原有 auto 命令，不会自动继承菜单选择；要操作同一批次，可先显式设 `FASIM_SDG_BATCH` 为已有批次的绝对路径，再核对 robot/task。新批次仍优先通过菜单创建。高级 auto 的参数以它询问的值为准，不自动等同快捷入口的轮数和采样间隔。
+
+任务 YAML 的 `motion.failure_recovery` 决定失败恢复：省略或 `home` 使用同项目 home_only；`stop` 保存失败轮后停止批次，不自动 HOME、不重试下一轮。G1 当前用 stop，G1D 保持默认。停止批次不会停止站立策略或恢复物体初态。失败后人工恢复再继续；不要在夹持状态不明时直接重跑。
+
+编排异常会返回非零退出码；退出 0 只代表程序完成，不是任务成功标签。历史“全部成功”提示曾误统计保存完成数，本版已分开显示，旧数据本身的失败标记没有因此改变。
 
 ### 9.4 批量数据工具与删除
 
@@ -706,7 +726,7 @@ uv venv --python 3.11
 env -u PYTHONPATH uv sync --locked
 ```
 
-本机该仓库在 main，基线 `8c0578137073`，控制脚本和 Unitree runner 另有未提交改动。飞书后续修复涉及这些工作区改动；**新电脑仅 clone main 不等于已获得全部修复**，交接时需由该仓库负责人提供对应补丁或已发布提交。本手册不替它合分支，也没有改动这两份本地文件。
+本机该仓库在 main，当前提交 `d6253cc`（G1优化），工作区干净，本地比跟踪远端领先 1 提交。**新电脑仅 clone 旧 main 不等于已获得全部修复**；交接时应确认远端已包含该提交。本次不修改或提交策略仓库。
 
 外部 runner 用 Python 3.11，通过 `127.0.0.1:18791` 与 Isaac 行为脚本连接；不 source ROS，不把外部 venv 装进 Isaac。
 
@@ -759,7 +779,9 @@ cd ~/FaSim-Isaac
 
 SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `align_segments` 和 interface 超时补丁不能作为现有能力。不要用调整试管几何原点或放宽成功阈值掩盖机体漂移。G1 的训练／推理部署需保持站立策略和基座语义一致，另做验收；本次不标为 ACT 闭环已完成。
 
-2026-12-03 实测新增边界：初始腕部前向轴相对世界约倾斜 3.3°，基座俯仰反算约 −3.5°；动作时基座有厘米级漂移。还确认 G1 的 world→base TF 与关节 TF 在 Stop/Play 后存在时间轴偏差，以及一次物理句柄失效。均未在本版修复。遇到持续 TF 重建或策略断开，不按“动作能结束”判定部署完全通过，按附录专项记录排查。
+当前 G1 资产已统一 ReadSimTime 的 resetOnStop，interface 按 TF 边检测时间回退。项目启用可选反馈插入：接近孔口上方 1 cm，最多两次修正（feedback_gain=0.45），一次下探后按原精度要求验收，再松爪。G1D 保持原流程。技能参数在 composer 的 SKILLS_REFERENCE.md，实际 G1 值在 project YAML；不要把示例参数设成平台默认值。
+
+初始倾斜和动作晃动仍存在；这不是持续 world 保持控制。本版 G1 两轮一键采集及 G1D 两轮回归均通过，不构成长期成功率或 G1 ACT 验收。物理句柄失效曾发生，不能声称已根治。遇到持续 TF 重建或 runner 断开仍需查日志，详见 [TF 与插入记录](G1_TF_INSERT_VALIDATION_20261203.md)。
 
 ## 14. 排障与交接检查
 
@@ -772,7 +794,7 @@ SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `alig
 | SDG doctor 连不上 | 扩展状态、两端数据根／runtime、socket 所属 Isaac 实例 |
 | 查询物体或抓取点失败 | 两类仿真服务、prim 存在性、动态刚体、TF／TCP frame |
 | 一键编排退出 0 却没插入 | 完成判据、编排日志、实际物体状态；退出码不作为成功标签 |
-| G1 重播后持续 TF buffer 重建 | 比较 world→base 与关节 TF 时间，核对 ReadSimTime 的 resetOnStop；当前资产存在已记录的不一致 |
+| G1 重播后持续 TF buffer 重建 | 比较 world→base 与关节 TF 时间，核对 ReadSimTime 的 resetOnStop；当前资产已修正；旧副本、未重载场景或另一 TF 发布者仍需排查 |
 | 站立策略断开并要求 reload/reset | 看物理句柄和驱动恢复日志，恢复场景后按 Stop→runner 顺序重试，不直接循环重连 |
 | 推理看不到相机 | ROS Camera 变体、三路话题、profile 映射、NumPy／cv_bridge 路径 |
 | 检查视频报 TorchCodec 符号错误 | 先按训练配置用 PyAV；不要重采数据或盲目升级整个环境 |
@@ -797,6 +819,8 @@ SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `alig
 | [交互批次操作](SDG_INTERACTIVE_BATCHES.md) | 日常菜单、数据布局和分项验收 |
 | [批次维护与归档](SDG_BATCH_MAINTENANCE.md) | 批量处理、删除语义、131条训练来源归档 |
 | [G1最新姿态与TF实测](G1_EE_FRAME_AUDIT_20261203.md) | 初始倾角、动作晃动、时间轴与待修问题 |
+| [TF 与反馈插入](G1_TF_INSERT_VALIDATION_20261203.md) | 当前修复、失败恢复、插入参数与实测限制 |
+| [本版四轮数据验收](SDG_RELEASE_QA_20261203.md) | G1/G1D 新批次、相机、FK 与版本交付范围 |
 | [后续开发建议](SDG_NEXT_DEVELOPMENT.md) | 仅供后续规划，不是本版已实现能力 |
 | [G1站立与一键采集验收](G1_SDG_RETEST_20261202.md) | G1专章的本机运行证据，不作为插管成功率结论 |
 

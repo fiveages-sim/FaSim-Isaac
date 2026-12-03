@@ -1,5 +1,7 @@
 # 从运控接到编排与 SDG
 
+从零建立项目包先读 [新项目配置工作流](new-project.md)，以下说明字段与验收。
+
 ## 资产和 description：验收 A
 
 复用同事已完成的 description/controller，不另造一套接口。测试 env 应包含机器人、任务物体和相机；核对引用资产均可加载、相机 prim 完整、关节映射与 description 一致。
@@ -37,8 +39,8 @@ G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试�
 - `robot.yaml`：唯一 `key`、动态 `base_link_entity_path`、ROS 接口、目标/指令 TCP frame；内部运控路径将外部 `ros2_stack.motion.required` 设为 false。
 - `.meta/objects/*.yaml`：动态物体 `object_prim_path` 和局部 grasp frame。物体实时位姿经 `/get_entity_state`，静态抓取偏移经 `/get_prim_attribute`。
 - 任务 YAML：`task_key`、`default_scene`、`scene_presets`、`runtime_defaults`、`task_queue`。先 HOME/单步，再组成完整动作及收尾。
-- 技能用 composer 当前 registry 中的名字。新增行为需要实现、注册和导入；新增一个 YAML 名称不会自动生成 skill。
-- SDG 任务 YAML 的 `motion: {workspace, robot, task}` 指定项目（workspace 相对 FaSim 根）；新任务优先改配置。自动 HOME 复用同一项目。旧配置才回退 DEFAULT_MAP。
+- 技能用 composer 当前 registry 中的名字。新增一个 YAML 名称不会自动生成 skill。配置接入中若缺少现有技能，先报告缺口；实现/注册属于另行授权的开发。
+- SDG 任务 YAML 的 `motion: {workspace, robot, task}` 指定项目（workspace 相对 FaSim 根）；新任务优先改配置。默认失败 HOME 复用同一项目的 home_only；`motion.failure_recovery: stop` 则保存失败轮并停止批次、不归位。G1 当前选 stop，G1D 保持默认。旧配置才回退 DEFAULT_MAP。
 
 显式 `--workspace` 指向项目的 `motion/G1` 或 `motion/G1D`；不能再用旧 examples 工作区寻找已迁走的试管任务。不要照搬旧文档的 `--scene lift`；当前试管示例是 `default`，新任务看自己的 scene_presets。
 
