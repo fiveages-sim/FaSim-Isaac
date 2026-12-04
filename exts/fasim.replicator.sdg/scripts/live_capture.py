@@ -748,6 +748,22 @@ def arm_capture(
         except Exception as exc:  # noqa: BLE001
             _log(f"WARN 物体位姿不可用: {exc}")
 
+    # Episode-static visual frames use USD only; never construct a RigidPrim.
+    static_objects = {}
+    if record_objects and getattr(task, "static_prims", None):
+        try:
+            from fasim.replicator.sdg.randomization_backend import IsaacLayoutBackend
+            backend = IsaacLayoutBackend()
+            for label, prim in task.static_prims.items():
+                if label in (task.tracked_prims or {}):
+                    raise ValueError(f"Duplicate rigid/static label: {label}")
+                backend.describe(prim, 'xform')
+                rec = backend.read(prim, 'xform')
+                static_objects[label] = dict(prim=prim, **rec)
+        except Exception as exc:
+            _mark_failed(f"Static reference capture invalid: {exc}")
+            return None
+
     what = []
     if cams:
         what.append("camera")
@@ -755,7 +771,7 @@ def arm_capture(
         what.append("joint")
     if ee_links:
         what.append("ee")
-    if obj_views:
+    if obj_views or static_objects:
         what.append("object")
     if not what:
         _mark_failed("什么都没采（相机/关节/末端/物体全部不可用）")
@@ -774,7 +790,19 @@ def arm_capture(
     done_cfg = dict(getattr(task, "done_when", None) or {})
     if done_cfg and evaluate_on_stop:
         done_cfg.update(evaluate_on_stop=True, stop_on_complete=False)
-    if done_cfg:
+    if done_cfg.get("type") == "placement_sequence":
+        try:
+            from fasim.replicator.sdg.placement_completion import PlacementSequenceChecker
+            done_checker = PlacementSequenceChecker(done_cfg)
+            done_checker.validate_sources(set(obj_views) | set(static_objects), ee_links, dof_names)
+            _log(f"完成检测: placement_sequence, stages={[r['id'] for r in done_checker.rules]}; only evaluated at stop")
+        except Exception as exc:
+            _mark_failed(f"Placement completion configuration invalid: {exc}")
+            return None
+    elif done_cfg and done_cfg.get("type", "insertion") != "insertion":
+        _mark_failed(f"Unsupported done_when type: {done_cfg.get('type')}")
+        return None
+    elif done_cfg:
         from fasim.replicator.sdg import completion as _completion
 
         obj_lbl = str(done_cfg.get("object") or "test_tube")
@@ -900,6 +928,8 @@ def arm_capture(
         preset=str(preset or ""),
         # 任务完成检测（None = 未配置）。done_info 命中后保持，
         # 供 _pump_socket 侧收尾与 status 查询读取。
+        incomplete_frames_skipped=0,
+        static_objects=static_objects,
         done_checker=done_checker,
         done_info=None,
         done_at=None,
@@ -924,6 +954,13 @@ def arm_capture(
                  f"（相机越多越低；只影响跑多快，不改时间轴）")
         _log("=" * 60)
 
+    def _camera_not_ready(name):
+        _S['incomplete_frames_skipped'] = _S.get('incomplete_frames_skipped', 0) + 1
+        if _S['saved']:
+            _S['errors'] = _S.get('errors', 0) + 1
+        if _S['incomplete_frames_skipped'] == 1:
+            _log(f"Camera {name} not ready; skip incomplete sample until RGB/depth/intrinsics are available")
+
     def _emit_frame(reason: str = "physics") -> None:
         """落一帧。必须快速返回。"""
         try:
@@ -931,14 +968,21 @@ def arm_capture(
             payload: dict[str, Any] = {
                 "frame": idx,
                 "sim_step": _S["step"],
+                "sim_time": _S["step"] * physics_dt,
                 "wall_time": time.monotonic() - _S["t0"],
             }
             for cam in _S["cameras"]:
                 rgb = cam["rgb"].get_data()
+                shape = np.shape(rgb)
+                expected = (int(cam['size'][1]), int(cam['size'][0]))
+                if len(shape) != 3 or shape[:2] != expected or shape[2] not in (3, 4):
+                    _camera_not_ready(cam['name']); return
                 if rgb is not None:
                     payload[f"{cam['name']}_rgb"] = rgb
                 if cam["depth"] is not None:
                     dep = cam["depth"].get_data()
+                    if np.shape(dep) != expected:
+                        _camera_not_ready(cam['name']); return
                     if dep is not None:
                         payload[f"{cam['name']}_depth"] = dep
                 payload[f"{cam['name']}_size"] = cam["size"]
@@ -969,9 +1013,8 @@ def arm_capture(
                                 got["pos"] - np.asarray(h["first_pos"])) * 1000.0),
                         )
                         h["samples"] += 1
-                    elif _S.get(f"_cp_err_{cam['name']}", 0) < 2:
-                        _S[f"_cp_err_{cam['name']}"] = 1
-                        _log(f"WARN 相机 {cam['name']} 参数解析失败（内参将缺失）")
+                    else:
+                        _camera_not_ready(cam['name']); return
             if art is not None:
                 try:
                     q = art.get_dof_positions()
@@ -1050,6 +1093,10 @@ def arm_capture(
                     if _S.get("_obj_err", 0) < 2:
                         _S["_obj_err"] = _S.get("_obj_err", 0) + 1
                         _log(f"WARN 物体 {label} 取值失败: {exc!r}")
+
+            for label, rec in static_objects.items():
+                payload[f"obj/{label}_pos"] = np.asarray(rec['pos'], dtype=np.float64)
+                payload[f"obj/{label}_quat"] = np.asarray(rec['quat'], dtype=np.float64)
 
             # **不能用 savez_compressed**：实测 640x480 时压缩耗时 52ms，
             # 比渲染本身（19ms）还久，会把物理步进拖到 45ms/步。
@@ -1173,6 +1220,7 @@ def arm_capture(
                     for c in cams
                 ],
                 "what": what,
+                "static_objects": static_objects,
                 "ee_offsets": {
                     s: [round(float(x), 6) for x in v]
                     for s, v in ee_offsets.items()
@@ -1330,6 +1378,7 @@ def stop_capture() -> dict:
         "physics_steps": _S["step"],
         "steps_skipped": _S["skipped"],
         "capture_errors": _S.get("errors", 0),
+        "incomplete_frames_skipped": _S.get("incomplete_frames_skipped", 0),
         "every": _S["every"],
         "duration_sec": (_S["t0"] is not None and __import__("time").monotonic() - _S["t0"]) or 0,
         "cameras": [
@@ -1345,12 +1394,13 @@ def stop_capture() -> dict:
         },
         "ee_xform_control": sorted(_S.get("ee_prims", {}).keys()),
         "objects_captured": sorted(_S.get("obj_views", {}).keys()),
+        "static_objects": _S.get("static_objects", {}),
         "code_stamp": _S.get("code_stamp", "unknown"),
         # ===== 任务完成检测（半自动数采）=====
         #
         # stop_reason 是**筛数据的关键**：
-        #   task_completed  → 编排确实把东西放到位了，可训练
-        #   manual          → 人手停的（可能中途放弃/失败）
+        #   task_completed  → 配置的末尾判据满足；仍需核对编排退出码和数据质量
+        #   manual          → 未命中完成判据的普通停止（含自动编排结束后的失败）
         #   max_frames      → 到上限
         #   (无该字段)      → 老数据，未做检测
         "stop_reason": _stop_reason(),

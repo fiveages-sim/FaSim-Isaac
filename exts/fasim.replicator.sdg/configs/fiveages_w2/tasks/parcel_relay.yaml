@@ -5,12 +5,99 @@ scene_usda: environment/fa-project-usd/Fiveages/2026-11 act test/env/W2/room.usd
 variant_selection: {}
 tracked_prims:
   parcel: /World/room/scene/parcel
+# Snapshot once after randomization; do not wrap visual markers as rigid bodies.
+static_prims:
+  source_zone: /World/room/scene/source_zone/placement_center
+  handover_zone: /World/room/scene/handover_zone/placement_center
+  destination_zone: /World/room/scene/destination_zone/placement_center
 
-# Randomization is suspended by user request. Do not merge the project's
-# sdg/randomization.yaml fragment or move the white target frames at runtime.
-randomize: {}
-# A relay is not tube insertion. Automatic success labelling is not configured.
-done_when: {}
+# Enabled after two online layouts passed with the 50 mm spawn/frame correction.
+# Keep this mapping aligned with the project's sdg/randomization_v2.yaml.
+randomize:
+  schema_version: 2
+  seed: 20261204
+  regions:
+    source:
+      frame: /World/room/scene/source_zone/placement_center
+      size: [0.22, 0.22]  # Inner white-frame area; 50 mm cube center spans ±85 mm.
+  objects:
+    - id: parcel
+      prim: /World/room/scene/parcel
+      kind: rigid_body
+      footprint: [0.05, 0.05]
+      sample:
+        region: source
+        z: 0.025
+        yaw_deg: [0, 0]
+    - id: target_markers
+      select:
+        root: /World/room/scene
+        glob: '*_zone'
+        exclude: [source_zone]
+        max_matches: 2
+      kind: xform
+      sample:
+        offset: {x: 0.02, y: 0.02}
+        yaw_deg: [0, 0]
+  execution:
+    settle_steps: 30
+    position_tolerance: 0.003
+    orientation_tolerance_deg: 2
+# Ordered geometric evidence; mirrored in project sdg/completion.yaml.
+done_when:
+  type: placement_sequence
+  object: parcel
+  stop_on_complete: false
+  tools:
+    right:
+      pose_prefix: right
+      joint: right_gripper_joint
+      tip_offset: [0, 0, 0.215]
+    left:
+      pose_prefix: left
+      joint: left_gripper_joint
+      tip_offset: [0, 0, 0.215]
+  stages:
+    - id: right_lift
+      reference: source_zone
+      z_range: [0.07, 0.30]
+      xy_tol_m: 0.16
+      consecutive_frames: 2
+      tools:
+        right: {gripper_max: 0.030, distance_max: 0.045}
+    - id: handover_aligned_released
+      reference: handover_zone
+      z_range: [0.022, 0.028]
+      xy_tol_m: 0.003
+      max_tilt_deg: 5
+      yaw_tol_deg: 3
+      yaw_symmetry_deg: 90
+      max_speed_m_s: 0.015
+      max_angular_speed_deg_s: 10
+      consecutive_frames: 3
+      tools:
+        right: {gripper_min: 0.034, distance_min: 0.045}
+    - id: left_lift
+      reference: handover_zone
+      z_range: [0.07, 0.30]
+      xy_tol_m: 0.16
+      consecutive_frames: 2
+      tools:
+        left: {gripper_max: 0.030, distance_max: 0.045}
+  final:
+    id: destination_aligned_released
+    reference: destination_zone
+    z_range: [0.022, 0.028]
+    xy_tol_m: 0.003
+    max_tilt_deg: 5
+    yaw_tol_deg: 3
+    yaw_symmetry_deg: 90
+    max_speed_m_s: 0.015
+    max_angular_speed_deg_s: 10
+    consecutive_frames: 8
+    tools:
+      right: {gripper_min: 0.034, distance_min: 0.06}
+      left: {gripper_min: 0.034, distance_min: 0.06}
 
 # Existing robot-mounted cameras. Names intentionally do not claim wrist views.
 # Framing, occlusion and RGB/depth quality remain to be checked at capture stage.

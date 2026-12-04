@@ -75,7 +75,7 @@ bash "$sdg" randomize --robot fiveages_w2 --task parcel_relay --config "$cfg" --
 
 `--verify-snapshot` 检查基线与当前选择/资产/frame；`--rounds N` 连续执行，缺省回合号只在成功后递增。`--range-x/y/z` 和 legacy `--selftest` 不用于 v2。preview 可以与 restore-baseline 合用，预览基线恢复目标。
 
-W2 正式 `configs/fiveages_w2/tasks/parcel_relay.yaml` 仍是 `randomize: {}`；上面 override 不会自动启用后续一键采集的随机化。要正式启用，先完成下述动作验证，再把已验收 mapping 写入 task.randomize。
+W2 正式 `configs/fiveages_w2/tasks/parcel_relay.yaml` 已在用户授权及前移修正验收后启用与项目片段一致的 v2 mapping。override 仍只影响该次命令；其他任务不能因示例已启用而跳过动作验证。后续采集验收见 [W2 数采记录](W2_SDG_COLLECTION_20261204.md)。
 
 ## 记录与数据边界
 
@@ -83,7 +83,7 @@ W2 正式 `configs/fiveages_w2/tasks/parcel_relay.yaml` 仍是 `randomize: {}`�
 - `layouts/episode_*.json`：每次成功的采样目标、settle 后实际姿态/速度、seed、episode、配置/基线哈希、场景签名。
 - `layout.json`：最新已提交布局（恢复时 operation=restore_baseline）；历史恢复记录为 `layouts/restore_*.json`。
 - `randomization_v2_state.json`：下一回合序号。新快照重置序号并清除 latest layout，历史 manifest 保留。
-- auto 流程收到 v2 成功布局时，在实际采集目录保存 `randomization_layout.json`；落盘失败则停止采集，不继续编排。此连接已做离线测试，**尚未在线采集验收**。单独 capture 不会自动读取任意调试目录的 layout。
+- auto 流程收到 v2 成功布局时，在实际采集目录保存 `randomization_layout.json`；落盘失败则停止采集，不继续编排。此连接已做离线测试及 W2 在线采集验收，见上述数采记录。单独 capture 不会自动读取任意调试目录的 layout。
 
 普通白框不要加入当前只支持 RigidPrim 的 tracked_prims；layout 已记录每回合静态框位置，但 live replay/离线 renderer 尚不会自动消费它，不能声称回放及采训推闭环完成。修改源码会触发 Isaac 扩展热重载，开发时不能同时采集。
 
@@ -92,7 +92,7 @@ W2 正式 `configs/fiveages_w2/tasks/parcel_relay.yaml` 仍是 `randomize: {}`�
 1. 本次基线中的顺序双臂回位在线完整任务 53.62 s、退出 0；pad 轴最小间距约 281 mm（两侧各预留 60 mm 后约 161 mm）。这是当前轨迹检查，不是夹爪碰撞模型已补齐。
 2. v2 首轮在线 6 个不同布局全部应用成功，框读回误差 0，方块约 0.5 mm 沉降；重复 episode 的目标一致。
 3. seed=20261204, episode=0：方块 x≈0.7433 m，右手 CloseIn 8 s 后位置误差约 19.7 mm，测试看护中止。episode=5：右手 Place Approach 8 s 后误差约 100.6 mm，同时底盘发生侧移/约 18° 偏转。用户指出偏转后已停止、重载场景、重新 Play，实际底座旋转接近零。**这两轮动作失败，不是随机化全任务验收通过。** 超时后的恢复检查也必须检查返回结果，不得因测试脚本进程返回就继续下一轮。
-4. 目前仅完成布局层能力与部分在线检查；随机化范围的可达性、固定身体姿态/底盘稳定性需要单独调试。保留大源框范围，不偷偷缩框或放宽到位误差宣称通过；正式 W2 随机化保持关闭。
+4. 该阶段仅完成布局层能力与部分在线检查；随机化范围的可达性、固定身体姿态/底盘稳定性需要单独调试。保留大源框范围，不偷偷缩框或放宽到位误差宣称通过；当时正式 W2 随机化保持关闭；后续启用状态见上文。
 
 测试入口（系统 Python 会跳过 USD 用例；全套使用已配置 pxr 的 Python）：
 

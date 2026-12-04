@@ -591,7 +591,15 @@ def cmd_status(args: argparse.Namespace) -> int:
     _log(f"  相机 {resp['cameras']}  every={resp['every']}  错误 {resp['errors']}")
     _log(f"  输出 {resp['out']}")
     dc = resp.get("done_checker")
-    if dc:
+    if dc and dc.get('type') == 'placement_sequence':
+        metrics = dc.get('last_metrics') or {}
+        xy = metrics.get('xy_m')
+        xy_text = f"{xy*1000:.2f} mm" if xy is not None else '—'
+        _log(f"  完成检测: {dc.get('active_stage')}，连续 {dc.get('streak', 0)}/{dc.get('required_streak')} 帧，xy={xy_text}")
+        _log(f"  已确认阶段: {[s['id'] for s in dc.get('stages', [])]}")
+        if dc.get('last_error'):
+            _log(f"  判据数据异常: {dc['last_error']}")
+    elif dc:
         cur = dc.get("last_d_xy_mm")
         cur_s = f"{cur:.1f}mm" if cur is not None else "—"
         state = "✅ 已完成" if dc.get("done") else f"进行中（当前 xy={cur_s}）"

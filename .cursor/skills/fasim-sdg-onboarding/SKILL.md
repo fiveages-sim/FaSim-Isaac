@@ -43,12 +43,12 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 ## 修改顺序与接口约定
 
 1. **优先配置**：本机覆盖 → 新机器人 SDG 包 → 新机器人编排 YAML／资产 variant → description 和 info。复用已有 controller/interface；不为换路径、帧名或机型增加源码分支。
-2. 当前 schema／接口不能表达需求时，先说明缺口与回归范围；配置接入任务不自动转为源码开发，只有用户另行授权才改源码。例如新任务成功判据、含固定旋转的 TCP offset 目前尚未完全配置化，不虚构不存在的配置键。
+2. 当前 schema／接口不能表达需求时，先说明缺口与回归范围；配置接入任务不自动转为源码开发，只有用户另行授权才改源码。例如超出已有 insertion / placement_sequence 的任务判据、含固定旋转的 TCP offset 目前尚未完全配置化，不虚构不存在的配置键。
 3. 当前主线：`ROS=fiveages` 内部 `ROS2ControlLaunch`，xacro `isaac_sim` → `IsaacSimSystem`。不再对同一机器人启动外部 controller manager。资产根和 articulation 根可能不同。
 4. SDG 用 Replicator／仿真状态采集；CLI → Isaac 为 Unix socket，编排／推理 → 运控和仿真查询为 ROS。分别排查，不把话题录制教程当作 SDG 实现。
 5. SDG 与编排是两套配置；核对 robot/task key、物体 prim、坐标系和 skill 注册。SDG 启动编排保留 `--no-reset --no-ensure-ros2-stack`。
 6. `joint_pos` 是观测，`joint_pos_cmd` 是目标。实测末端用动态刚体＋TCP，指令末端由匹配的 planning URDF 做 FK。基座运动、四元数顺序和夹爪语义必须与部署一致。
-7. 当前 `done_when` 为插管几何判据；自动采集在完整编排结束后检查末尾连续帧，不锁存中途成功。任务失败只影响标签和训练导出，不改变动作或结束批次。编排退出 0 不能当成功标签。G1 已启用可选 `feedback_step`/`feedback_gain` 插入反馈；旧 `align_segments`／无反馈超时实验仍已回退，两者不要混淆。
+7. `done_when` 默认保留插管几何判据；有序抓放可选 `type: placement_sequence`，按仓库 `docs/SDG_PLACEMENT_COMPLETION.md` 配置阶段、释放及静态目标采集；自动采集在完整编排结束后检查末尾连续帧，不锁存中途成功。任务失败只影响标签和训练导出，不改变动作或结束批次。编排退出 0 不能当成功标签。G1 已启用可选 `feedback_step`/`feedback_gain` 插入反馈；旧 `align_segments`／无反馈超时实验仍已回退，两者不要混淆。
 8. 编排 `.venv` 与 LeRobot `.venv-train` 分离；新电脑不依赖残留的 LeRobot editable 子模块。训练／离线导出清理进程 `PYTHONPATH`，在线推理 source ROS 并检查实际 NumPy 路径、禁用 cv_bridge。
 
 保留已有改动；不自动 reset、stash、更新全部子模块或把开发分支改成 main。子模块按团队指定分支记录 SHA；更新到同一分支最新和向 main 合并是不同动作。父仓不能 fast-forward 时不强推或重置，用有针对性的兼容修改与回归报告说明 merge 潜力。
@@ -59,7 +59,7 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 - **B 编排**：配置预检 → 单步 → 完整任务；服务、物体查询、坐标转换和归位正常。 桌面双臂另检查闲置臂随腰运动、HOME 路径及连续放置目标的上下文残留，见 [新项目工作流](references/new-project.md#桌面双臂任务回位模式及多目标复用)。
 - **C 采集**：随机化 → 短样本 → 完整样本 → 质检／回放 → 小批量。优先用菜单“一键数采”（保留原始帧）；CLI 首次用 `auto --no-export`。
 - 新任务通用随机化可先试 opt-in v2，参考仓库 `docs/SDG_RANDOMIZATION_V2.md`；保留 v1 试管语义，独立快照目录，先 preview/布局读回再验动作范围。v2 不保证 IK、碰撞和布局自动回放；无验收不启用正式采集随机化。
-- 可移动视觉目标区另核对非刚体位姿录制与回放；随机化可用不代表 `tracked_prims` 支持该类型，见 [新项目工作流](references/new-project.md#可移动视觉目标区)。
+- 可移动视觉目标区另核对非刚体位姿录制与回放；回合内固定的 Xform 用 `static_prims`；随机化/录制可用不代表回放支持该类型，见 [新项目工作流](references/new-project.md#可移动视觉目标区)。
 - **D 策略**：数据加载与动作语义 → 独立训练环境 → checkpoint → 原基准仿真推理 → 新数据／新模型。G1D 基准不证明 G1 或任意机器人已闭环。
 
 已有同机、同配置的有效验收可复用；目标只到 B 就不擅自开始批量采集、训练或实机控制。没有启动 Isaac 就标“静态／离线验证，运行验收待做”。

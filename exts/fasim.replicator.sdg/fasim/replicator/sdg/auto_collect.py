@@ -310,7 +310,12 @@ def stop_capture() -> tuple[bool, dict]:
     reason = resp.get("stop_reason", "")
     done = resp.get("done") or {}
     _log(f"   已结束：{n} 帧，stop_reason={reason}")
-    if done:
+    if done.get("type") == "placement_sequence":
+        metrics = done["metrics"]
+        _log(f"   完成判定: {done['target']} xy={metrics['xy_m'] * 1000:.2f}mm "
+             f"yaw={metrics['yaw_error_deg']:.2f}°，有序阶段={len(done['stages'])} "
+             f"(帧 {done.get('frame')})")
+    elif done:
         _log(f"   完成判定: xy={done.get('d_xy_mm')}mm dz={done.get('dz_mm')}mm "
              f"tilt={done.get('tilt_deg')}° (帧 {done.get('frame')})")
     return True, resp

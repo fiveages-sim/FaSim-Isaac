@@ -57,7 +57,7 @@ Cursor 中调用 `.cursor/skills/fasim-sdg-onboarding/SKILL.md`；其他智能�
 
 智能体应先核对版本、场景、控制权、frame/TCP、相机与物体，再补问任务意图和底盘是否参与；不应直接重装环境或复制 G1 的数值。具体目录、已有编排技能的发现、静态加载与分层验收见 [新项目配置工作流](../.cursor/skills/fasim-sdg-onboarding/references/new-project.md)。项目内 `SDG_ONBOARDING.md` 保存配置映射、通过项和未完成项，下一次对话据此继续。
 
-接入能否完全靠配置取决于当前能力。普通既有技能组合可以；当前 done_when 只支持特定插管几何检测。其他任务可先做手动采集/编排和人工验收，不能伪装成已具备自动成功检测，也不为完成接入擅自改平台代码。
+接入能否完全靠配置取决于当前能力。普通既有技能组合可以；当前 done_when 支持原插管几何检测及 opt-in placement_sequence 顺序放置检测。其他任务可先做手动采集/编排和人工验收，不能伪装成已具备自动成功检测，也不为完成接入擅自改平台代码。
 
 ## 1. 拉取仓库并核对分支
 
@@ -319,7 +319,7 @@ cp configs/unitree_g1d/tasks/sinopec_test_tube.yaml configs/my_robot/tasks/my_ta
 
 G1D 当前为 32 DOF。末端实测读动态父刚体加 TCP 偏移，不能拿静态 Xform 当实时末端。G1/G1D TCP 平移偏移为 0.0415 m，新机必须按自己的 URDF 填；当前 `ee_links.offset` 只有平移语义，存在固定旋转时要另核实现。
 
-桌面任务若使用可移动白框：共享标记资产可用独立 Xform，`randomize.objects[].axes` 按米配置相对初始快照的平移半范围，放置目标随标记的子 frame 动态查询。当前随机化有 Xform 回退，但 live_capture 的 `tracked_prims` 仍使用 `RigidPrim`；白框能移动、能出现在 RGB 中，不等于其位姿已录制、可离线重新渲染。双臂接力还需要阶段与释放状态的成功判断，不能直接复用插管 `done_when`。具体证据和未完成项见 [W2 桌面接力接入记录](W2_SDG_ONBOARDING_20261204.md)。
+桌面任务若使用可移动白框：共享标记资产可用独立 Xform，`randomize.objects[].axes` 按米配置相对初始快照的平移半范围，放置目标随标记的子 frame 动态查询。当前随机化有 Xform 回退，但 live_capture 的 `tracked_prims` 仍使用 `RigidPrim`；白框能移动、能出现在 RGB 中，不等于其位姿已录制、可离线重新渲染。双臂接力可用新 `done_when.type: placement_sequence`；静态白框用 `static_prims` 录制（每回合 arm 时快照），不加入 tracked_prims。详见 [顺序放置判据](SDG_PLACEMENT_COMPLETION.md)。回放恢复仍需另验。具体证据和未完成项见 [W2 桌面接力接入记录](W2_SDG_ONBOARDING_20261204.md)。
 
 W2 桌面联调补充：停用手臂只锁关节，不能防止其随腰运动碰桌；固定桌面任务可在验证工作空间后使用 BODY_LOCK、双臂持续启用，并按需 HOME_JOINT_OFF。共享 HOME 也可能压到道具，项目应验证整个回位路径，可用已有 joint.movej_to_config 组织高位待机。当前 composer 连续 single_arm.place 到不同对象时要显式清空上一段解析的 object_prim_path，否则新 object_key 可能仍命中旧目标；检查日志目标和最终方块位置。到位姿态阈值 pose_tol_ori 是四元数距离，不是 rad。Isaac 6.2 刚体查询可能补写 PhysX API 并使活跃 tensor view 失效，W2 项目在 Play 前预写所需 schema，监测优先用已有话题。详见 skill 的[桌面双臂接入说明](../.cursor/skills/fasim-sdg-onboarding/references/new-project.md#桌面双臂任务回位模式及多目标复用)。
 
@@ -343,7 +343,7 @@ W2 桌面联调补充：停用手臂只锁关节，不能防止其随腰运动�
 
 `--show` 显示当前终端的配置，不代表已启动 Isaac 的环境；用 `doctor` 检查实际连接。未配置 runtime 时默认使用数据根下的 `.runtime`。不同 Isaac 实例应使用不同 runtime 目录。
 
-`done_when` 当前是插管几何判据，不是通用表达式：
+`done_when` 不写 type 时仍为原插管几何判据；新顺序抓放任务可选 `type: placement_sequence`，见 [配置与边界](SDG_PLACEMENT_COMPLETION.md)。原插管示例：
 
 ```yaml
 done_when:

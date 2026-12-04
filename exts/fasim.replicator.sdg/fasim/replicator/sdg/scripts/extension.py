@@ -73,7 +73,17 @@ def _ensure_capture():
         if p not in sys.path:
             sys.path.insert(0, p)
 
-    import live_capture as lc  # noqa: PLC0415
+    # Kit reloads this extension, but scripts/live_capture.py is a top-level
+    # module and can remain cached. Refresh only while idle, preserving detached
+    # render-product/annotator caches so a reload does not allocate duplicates.
+    cached = sys.modules.get("live_capture")
+    if cached is not None and not cached._S.get("armed"):
+        import importlib
+        state = cached._S
+        lc = importlib.reload(cached)
+        lc._S.update(state)
+    else:
+        import live_capture as lc  # noqa: PLC0415
 
     _CAPTURE = lc
     return lc

@@ -194,6 +194,7 @@ def load_task_config(
             replay=dict(raw.get("replay") or {}),
             motion=dict(raw.get("motion") or {}),
             tracked_prims={str(k): str(v) for k, v in (raw.get("tracked_prims") or {}).items()},
+            static_prims={str(k): str(v) for k, v in (raw.get("static_prims") or {}).items()},
             cameras=tuple(_parse_camera(c) for c in (raw.get("cameras") or ())),
             output_dir=out_dir / robot_key / str(raw.get("task_key") or task_key),
             capture_fps=int(record.get("capture_fps", 30)),

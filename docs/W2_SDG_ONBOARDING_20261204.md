@@ -1,6 +1,12 @@
 # W2 桌面接力接入检查（2026-12-04）
 
-## 最新状态：SDG 注册，随机化悬置
+## 最新状态：随机化数采与两阶段成功判定通过
+
+正式W2任务现已启用随机化及placement_sequence，完成两轮相邻布局的一键采集，第二轮没有重载场景；完整数据质量、误差、失败样本和限制见 [数采验收记录](W2_SDG_COLLECTION_20261204.md)。目标框随机范围现为XY各±20 mm。回放、训练、推理仍未验收。
+
+以下保留当天早期的接入历史，配置与最新进度以上述验收记录及项目SDG_ONBOARDING为准。
+
+## 早期阶段：SDG 注册，随机化悬置
 
 新增 `exts/fasim.replicator.sdg/configs/fiveages_w2/robot.yaml` 和 `tasks/parcel_relay.yaml`，绑定项目 motion/W2；32 DOF 组合 USD 预期、双 RG75、动态末端/FK、三路相机、smoke/act_train 预设与回放配置已补齐。randomize/done_when 均为空，未自动采集或标注任务成功。配置、prim 映射、FK 和 motion --check 通过；具体入口见项目交接文件。
 
