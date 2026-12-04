@@ -81,6 +81,19 @@ PY
 
 A：按 [integration.md](integration.md) 验收资产/运控。B：在恢复初态的场景里，先 HOME/夹爪/小移动，接着单步抓取，再跑完整任务。仿真有其他目标发送器时先停止竞争源；双足按专章由 runner 启动。保留首条异常和状态，不以调大超时/放宽精度绕过错误。
 
+W2 实测提示：`ROS=fiveages` 内部运控 active 不保证同时提供 `/get_prim_attribute`；`GetEntityState` 与该服务来自不同节点。使用 grasp 子 frame 或 ee_tip 前检查服务图，缺失时可在项目 env 层接入现有 `isaacsim.ros2.bridge.ROS2ServicePrim` 的 tick/context，无需改 composer。WBC current_state/fsm_state 为 transient-local 保留消息，状态检查需匹配 QoS；节点存在不证明底盘已锁，读取 BASE_LOCKED 枚举并由 YAML 确认模式命令。
+
+W2 当前 WBC 退出 OCS2 会恢复默认全身模式。任务在进入 OCS2 后显式设置并确认身体、底盘、双臂模式；退出回 HOLD 后的默认身体状态不能用于反推任务中模式未生效。只需初始化验收时，可复用项目 control_check YAML，经 SDG 启动器运行 HOME/模式切换并返回 HOLD，不把它的成功当作完整抓放通过。用户暂停随机化时，正式任务 randomize 留空，历史采样片段不自动合并。
+
+### 桌面双臂任务：回位、模式及多目标复用
+
+- WBC 的 `ARM_DISABLE` 锁的是关节，不是世界系末端；腰运动会带着闲置手臂走。启用还要等待新策略连续性门控，不用关闭 `require_confirmed` 来绕过。固定桌面可验证 `BODY_LOCK` + 双臂独立且保持启用；同时验证接近、落桌、撤离各高度的可达性，不能只测接触点。`BODY_RELATIVE` 不锁 yaw。
+- `HOME_JOINT_OFF` 可通过现有 mode skill 关闭向 HOME 的软回拉；它与 FSM HOME 是两件事。模式在进入 OCS2 后确认。HOME 状态确认不代表插值完成；预设 HOME 未必避开本项目的桌面和道具。当前 WBC 每次进入 HOME 先选 home_1，预设只在初始化读取；先核对现有预设的 FK 和过渡路径。可在项目用 `joint.movej_to_config` 分段设置工作腰姿和高位待机，不修改共享 HOME。已有低位接触/失败状态先安全撤离或恢复场景，不能盲目运行初始化路径。
+- 当前 composer 在 `single_arm.place` 后会把解析出的 `object_prim_path` 留在上下文。连续放到不同 `object_key` 时，每个放置块显式写 `object_prim_path: ""`（并可写 `place_position: null`），或明确给本段目标 prim，防止旧路径优先于新 key。检查两条 `[Place] target ...` 日志是否分别命中正确对象，再查最终物体，而不是只验 YAML/退出码。此为现有版本的配置规避，不是公共代码已修复。
+- 回位检查覆盖完整夹爪/pad包络，不能只看TCP或上臂规划碰撞模型。W2同时回位曾出现pad交叉，项目用右臂先回、左臂后回避开；只有确认路径间距才并行动作。
+- 按手型覆盖共享 profile 的 `gripper_action_wait`，结合真实夹持验证。`pose_tol_ori` 在当前 executor 是 `1-|quat dot|`，不是弧度（0.05 约 36.4°）；缩短等待前核对收敛误差、接触和最终落点。阶段超时可能只告警后继续，首次联调应分段或由独立监测中止，不能把超时后的松爪视作成功。
+- Isaac 6.2 的 GetEntityState 会构造 experimental RigidPrim，并为缺失的刚体补写 PhysxRigidBodyAPI。W2 实测在 Play 中首次查询 base_link 后出现 shape resync / tensor view invalidated。监测优先订阅现有 joint/EE/odom 话题；需要查询的刚体可在项目层 **Play 前**预写 schema（W2 的 base、双 RG75/gripper_base 和 parcel）。若 clock/FSM 正常但实际关节不动，先查 Kit 日志，不继续调轨迹。离线 USD 的插件未注册时 GetAppliedSchemas 可能不显示 PhysX schema，另查原始 apiSchemas metadata，并以 Kit 实测为准。
+
 ## 5. 注册 SDG，再做 C
 
 创建 `exts/fasim.replicator.sdg/configs/<robot>/robot.yaml` 和 `tasks/<task>.yaml`；若机器人包已存在，只新增任务，避免覆盖其余项目共享参数。逐字段核对 articulation/base、DOF、夹爪、动态末端和偏移、planning URDF/TCP、相机、物体、随机化、capture_presets；细节见 [integration.md](integration.md)。
@@ -97,6 +110,14 @@ motion:
 这些字段是通用任务绑定配置。SDG task_key 和编排 task_key 可以不同，但必须显式绑定；HOME 与任务失败后的动作由编排定义，不再使用旧的 failure_recovery 配置。
 
 **成功检测边界**：当前 done_when 是竖直插管几何判据，不是任意抓放/开门/W2任务的表达式引擎。非适用任务先不配置该判据，用“采集 + 编排 + 正常停止 + 人工验收”验证数据链，并将自动成功标签列为未完成。不要配置一个假的 rack、把进程退出 0 标成任务成功，或为了满足自动流程而修改公共检测代码。若用户要求全自动成功筛选，先说明此能力缺口。
+
+### 可移动视觉目标区
+
+桌面白框等标记可做成共享资产的独立 Xform，内部带放置参考 frame；项目只引用并摆放，避免把线烘焙进桌面纹理。当前 `randomize.objects[].axes` 是相对初始快照的对称平移半范围，单位米；每轮恢复后再偏移。目标框与物体各配一项即可独立随机化，不需要碰撞或刚体属性。编排放置目标要动态查询对应对象及子 frame，不能仍使用固定世界坐标。先检查桌面边界、物体半尺寸和区域间隔，再在线检查可达性。
+
+随机化、编排查询与数采回放是不同通路：`randomize.py` 有非刚体 Xform 回退，但当前 `scripts/live_capture.py` 对 `tracked_prims` 创建 `RigidPrim`。纯视觉标记不能仅靠列进 `tracked_prims` 就宣称姿态录制及回放已支持；它在 RGB 中可见也不证明离线重新渲染时能还原位置。将此项列为待验证/待开发，不能为绕过接口默认给标记添加会受重力影响的刚体。离线 USD 验证不替代 PhysX、ROS 和相机实测。
+
+W2 桌面接力案例及当前边界见 [W2 接入记录](../../../../docs/W2_SDG_ONBOARDING_20261204.md)。注意 USD 的 Chassis/Pad 选择与 description xacro 默认值分别核对；`Pad=type1` 不自动证明运控 TCP 或碰撞包络匹配。项目 HOME 冒烟任务不能冒充完整任务注册到 SDG。
 
 调用 `sdg.sh motion --robot ... --task ... --check` 验证绑定，再通过菜单选择机器人→任务→新建批次，检查显示的 workspace 和输出位置。按 smoke、完整采集项、一轮任务、两轮一键采集（成功检测适用时）、pack/diag 顺序验收。数据位置为 `<data-root>/<robot>/<task>/<batch>/{raw,npz,lerobot}`。FK 使用会话内模型快照；世界系基座反解是标签构造，不是 world 保持控制。
 

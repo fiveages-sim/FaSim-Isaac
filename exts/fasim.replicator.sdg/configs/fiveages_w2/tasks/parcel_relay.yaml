@@ -1,0 +1,66 @@
+task_key: parcel_relay
+scene_usda: environment/fa-project-usd/Fiveages/2026-11 act test/env/W2/room.usda
+# Variants are explicitly authored on the robot/arm/EE hosts in env/W2/room.usda.
+# articulation_prim is base_link, which does not host these variants.
+variant_selection: {}
+tracked_prims:
+  parcel: /World/room/scene/parcel
+
+# Randomization is suspended by user request. Do not merge the project's
+# sdg/randomization.yaml fragment or move the white target frames at runtime.
+randomize: {}
+# A relay is not tube insertion. Automatic success labelling is not configured.
+done_when: {}
+
+# Existing robot-mounted cameras. Names intentionally do not claim wrist views.
+# Framing, occlusion and RGB/depth quality remain to be checked at capture stage.
+cameras:
+  - name: head
+    prim: /World/FiveAges_W2/Head_V1/head_link2/head_camera/head_camera
+    resolution: [640, 480]
+    annotators: [rgb, camera_params]
+    depth: true
+  - name: body_upper
+    prim: /World/FiveAges_W2/body_link4/Torso/stand_link3/body_link4/body_camera1/body_camera1
+    resolution: [640, 480]
+    annotators: [rgb, camera_params]
+    depth: true
+  - name: body_lower
+    prim: /World/FiveAges_W2/body_link4/Torso/stand_link3/body_link4/body_camera2/body_camera2
+    resolution: [640, 480]
+    annotators: [rgb, camera_params]
+    depth: true
+output:
+  dir: null
+record:
+  capture_fps: 20
+  physics_hz: 200
+  physics_dt: 0.005
+  physics_hz_wall_baseline: 0
+  max_frames: 6000
+capture_presets:
+  smoke:
+    desc: "W2 采集冒烟：头部 RGB + 关节，10 fps（待后续验证）"
+    what: [camera, joint]
+    camera: head
+    target_fps: 10
+    width: 320
+    height: 240
+    depth: false
+  act_train:
+    desc: "W2 ACT：头部/上下躯干 RGB-D + 关节/末端/方块，20 fps"
+    what: [camera, joint, ee, object]
+    camera: all
+    target_fps: 20
+    width: 640
+    height: 480
+    depth: true
+motion:
+  workspace: environment/fa-project-usd/Fiveages/2026-11 act test/motion/W2
+  robot: fiveages_w2
+  task: parcel_relay
+replay:
+  reset_objects: true
+  ee:
+    mode_topic: mode_command
+    mode_commands: [ARMS_INDEPENDENT, BASE_LOCK, BODY_LOCK, HOME_JOINT_OFF, LEFT_ARM_ENABLE, RIGHT_ARM_ENABLE]

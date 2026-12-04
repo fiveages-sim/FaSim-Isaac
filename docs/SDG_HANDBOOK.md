@@ -319,6 +319,12 @@ cp configs/unitree_g1d/tasks/sinopec_test_tube.yaml configs/my_robot/tasks/my_ta
 
 G1D 当前为 32 DOF。末端实测读动态父刚体加 TCP 偏移，不能拿静态 Xform 当实时末端。G1/G1D TCP 平移偏移为 0.0415 m，新机必须按自己的 URDF 填；当前 `ee_links.offset` 只有平移语义，存在固定旋转时要另核实现。
 
+桌面任务若使用可移动白框：共享标记资产可用独立 Xform，`randomize.objects[].axes` 按米配置相对初始快照的平移半范围，放置目标随标记的子 frame 动态查询。当前随机化有 Xform 回退，但 live_capture 的 `tracked_prims` 仍使用 `RigidPrim`；白框能移动、能出现在 RGB 中，不等于其位姿已录制、可离线重新渲染。双臂接力还需要阶段与释放状态的成功判断，不能直接复用插管 `done_when`。具体证据和未完成项见 [W2 桌面接力接入记录](W2_SDG_ONBOARDING_20261204.md)。
+
+W2 桌面联调补充：停用手臂只锁关节，不能防止其随腰运动碰桌；固定桌面任务可在验证工作空间后使用 BODY_LOCK、双臂持续启用，并按需 HOME_JOINT_OFF。共享 HOME 也可能压到道具，项目应验证整个回位路径，可用已有 joint.movej_to_config 组织高位待机。当前 composer 连续 single_arm.place 到不同对象时要显式清空上一段解析的 object_prim_path，否则新 object_key 可能仍命中旧目标；检查日志目标和最终方块位置。到位姿态阈值 pose_tol_ori 是四元数距离，不是 rad。Isaac 6.2 刚体查询可能补写 PhysX API 并使活跃 tensor view 失效，W2 项目在 Play 前预写所需 schema，监测优先用已有话题。详见 skill 的[桌面双臂接入说明](../.cursor/skills/fasim-sdg-onboarding/references/new-project.md#桌面双臂任务回位模式及多目标复用)。
+
+目标框尺寸与框的位置采样范围应独立配置；取件区域则要扣除物体完整投影，避免中心在框内但物体越界。后续通用能力的采样器、约束、事务与布局保存方案见 [随机化设计提案](SDG_RANDOMIZATION_DESIGN.md)，该文为待实现方案，不是当前可直接使用的配置 schema。
+
 `joint_pos` 是实测观测，`joint_pos_cmd` 是驱动目标；EE action 来自指令关节的 FK。planning URDF 要与本轮运控一致。`auto` 查找临时目录时可能遇到多个旧缓存，必要时显式指定当前 URDF 并与数据一起留档。
 
 日常使用推荐直接启动 `./exts/fasim.replicator.sdg/scripts/sdg.sh`，依次选择机器人、任务、新建或选择批次。新采集组织为 `<数据根>/<机器人>/<任务>/<批次>/{raw,npz,lerobot}`；批次保存采集预设和配置快照，采集前可快速调整输出根和轮数。平台不自动搬运历史数据；本机已按附录记录完成一次显式归档。完整操作和两轮验收步骤见 [SDG 交互菜单与批次验收](SDG_INTERACTIVE_BATCHES.md)。下面的环境变量用于配置本机默认根目录，不必每采一批都修改。

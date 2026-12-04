@@ -1,0 +1,75 @@
+# W2 + dual RG75: capture/control frames are TCP, not the project grasp tip.
+robot_key: fiveages_w2
+articulation_prim: /World/FiveAges_W2/base_link
+base_prim: /World/FiveAges_W2/base_link
+joint_state_topic: /joint_states
+
+ee_prims:
+  left: /World/FiveAges_W2/Left_Arm/link7/tcp
+  right: /World/FiveAges_W2/Right_Arm/link7/tcp
+# RG75 gripper_base is a dynamic rigid body coincident with tcp (translation AND
+# rotation verified in composed USD). Reading link7 + translation alone would
+# lose the fixed wrist->tcp rotation, unsupported by ee_links.offset.
+ee_links:
+  left:
+    link: /World/FiveAges_W2/Left_Arm/link7/tcp/RG75/gripper_base
+    offset: [0.0, 0.0, 0.0]
+  right:
+    link: /World/FiveAges_W2/Right_Arm/link7/tcp/RG75/gripper_base
+    offset: [0.0, 0.0, 0.0]
+gripper_joints: [left_gripper_joint, right_gripper_joint]
+# 20 body/head/arm + 2 driven fingers + 2 follower fingers + 8 chassis joints.
+# /joint_states deliberately contains only the 22 controlled joints.
+# Composed USD count; confirm tensor DOF count on the first capture.
+expected_dof_count: 32
+planning:
+  urdf: auto
+  cache_dir: ""
+  ee_frames: {left: left_tcp, right: right_tcp}
+
+replay:
+  version: 1
+  namespace: ""
+  homing_seconds: 2.0
+  prepare_timeout_sec: 15.0
+  stall_timeout_sec: 15.0
+  joints:
+    source: cmd
+    # Never command chassis or passive/mimic fingers during tabletop replay.
+    include: [body_joint*, head_joint*, left_joint*, right_joint*, left_gripper_joint, right_gripper_joint]
+    exclude: []
+  controllers:
+    manager: controller_manager
+    joint_pause: [ocs2_wbc_controller, left_gripper_controller, right_gripper_controller]
+    ee_required: [ocs2_wbc_controller, left_gripper_controller, right_gripper_controller]
+    restore_after_joints: false
+  ee:
+    source: fk_command
+    transport: pose
+    target_frame: base_link
+    topics: {left: left_target, right: right_target}
+    tcp_frames: {left: left_tcp, right: right_tcp}
+    feedback_topics: {left: left_current_target, right: right_current_target}
+    joint_state_topic: joint_states
+    tf_topic: tf
+    tf_static_topic: tf_static
+    max_tf_age_sec: 0.25
+    feedback_timeout_sec: 3.0
+    mode_settle_sec: 0.5
+    fsm:
+      state_topic: fsm_state
+      command_topic: fsm_command
+      required_state: 3
+      transitions: [2, 3]
+  grippers:
+    # Matches RG75 URDF initial_value=0, lower=0, upper=0.038372.
+    left:
+      joint: left_gripper_joint
+      topic: left_gripper_controller/target_percent
+      position_at_zero: 0.0
+      position_at_one: 0.038372
+    right:
+      joint: right_gripper_joint
+      topic: right_gripper_controller/target_percent
+      position_at_zero: 0.0
+      position_at_one: 0.038372
