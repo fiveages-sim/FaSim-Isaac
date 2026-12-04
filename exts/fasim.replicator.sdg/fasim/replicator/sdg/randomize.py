@@ -699,6 +699,9 @@ def validate_snapshot(
        z 宽松（150mm）。若 x/y 差得多，说明快照拍在了错误状态。
     3. **合理性**：物体不应离目标过远（超过 2m 说明可能掉到场景外了）
     """
+    if schema_version(cfg) == 2:
+        from . import randomization_v2
+        return randomization_v2.validate_snapshot(cfg, snap)
     problems: list[str] = []
     objs = snap.get("objects") or {}
     frames = snap.get("frames") or {}
@@ -909,6 +912,13 @@ def load_config(task_config: Any) -> dict | None:
     return dict(cfg)
 
 
+def schema_version(cfg: dict) -> int:
+    value = cfg.get("schema_version", 1)
+    if isinstance(value, bool) or not isinstance(value, int) or value not in (1, 2):
+        raise ValueError(f"Unsupported randomize schema_version: {value!r}")
+    return value
+
+
 def _axes_of(obj: dict) -> dict[str, float]:
     raw = obj.get("axes") or {}
     out: dict[str, float] = {}
@@ -947,6 +957,9 @@ def save_snapshot(cfg: dict, data_dir: str | Path) -> dict[str, Any]:
    加载、还没跑过任何任务/随机化的时候。若在物体已崩飞后记录，rel 会全错
     且不报错（方案 C 的 ``validate_snapshot`` 负责兜这个）。
     """
+    if schema_version(cfg) == 2:
+        from . import randomization_v2
+        return randomization_v2.save_snapshot(cfg, data_dir)
     snap: dict[str, Any] = {"taken_at": time.time(), "objects": {},
                             "frames": {}}
     for obj in (cfg.get("objects") or []):
@@ -1027,6 +1040,11 @@ def restore_and_randomize(
     Returns:
         ``{"ok": bool, "applied": [...], "warnings": [...], "seed": int}``
     """
+    if schema_version(cfg) == 2:
+        if rng is not None:
+            raise ValueError("v2 uses seed + episode_index, not an external RNG")
+        from . import randomization_v2
+        return randomization_v2.execute(cfg, data_dir, settle_fn=settle_fn)
     if rng is None:
         seed = int(cfg.get("seed") or 0) or int(time.time()) & 0x7FFFFFFF
         rng = np.random.default_rng(seed)

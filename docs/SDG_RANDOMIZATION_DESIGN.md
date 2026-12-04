@@ -1,6 +1,6 @@
 # SDG 通用随机化设计提案
 
-2026-12-04，基于 W2 桌面接力需求与当前 randomize/live_capture 实现检查。**本文是方案，尚未实现新 schema 或平台代码。** 当前 W2 的 `sdg/randomization.yaml` 仍使用已有 axes 格式。
+2026-12-04，基于 W2 桌面接力需求与 randomize/live_capture 实现检查。**本文保留完整设计方向，以下 entities/rules 示例不是可执行配置。** 基线提交后已开发 opt-in v2 的部分能力，准确 schema、命令、测试及未完成项见 [v2 实现说明](SDG_RANDOMIZATION_V2.md)。W2 实验配置为项目内 `sdg/randomization_v2.yaml`，正式任务 randomize 仍关闭；G1/G1D 继续 v1。
 
 ## 核心划分：对象、区域、采样、执行、记录
 

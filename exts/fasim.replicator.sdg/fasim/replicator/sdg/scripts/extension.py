@@ -111,6 +111,9 @@ def _dispatch(req: dict) -> dict:
 
     所有异常都在这里收口 —— 扩展绝不能被一条坏指令搞崩。
     """
+    from fasim.replicator.sdg.randomization_backend import is_active
+    if is_active():
+        return {"ok": False, "error": "Layout transaction active; retry after it completes"}
     verb = str(req.get("cmd", "")).strip().lower()
     if not verb:
         return {"ok": False, "error": "缺少 cmd"}
@@ -231,9 +234,20 @@ def _dispatch(req: dict) -> dict:
             # ROS 服务会超时。如果 USD API 也不可用，就会静默退回服务、
             # 然后超时 → 物体被跳过（用户看到的「试管躺在旁边」）。
             if req.pop("selftest", False):
+                if rnd.schema_version(cfg) == 2:
+                    return {"ok": False, "error": "v2 uses --preview and --verify-snapshot; legacy selftest is unsupported"}
                 return {"ok": True, "selftest": rnd.isaac_channel_selftest()}
 
-            res = rnd.restore_and_randomize(cfg, data_dir=data_dir, settle_fn=_settle)
+            if rnd.schema_version(cfg) == 2:
+                from fasim.replicator.sdg import randomization_v2
+                res = randomization_v2.execute(
+                    cfg, data_dir, preview=bool(req.get("preview", False)),
+                    episode_index=req.get("episode_index"), settle_fn=_settle,
+                    restore=bool(req.get("restore_baseline", False)))
+            else:
+                if req.get("preview") or req.get("restore_baseline") or req.get("episode_index") is not None:
+                    return {"ok": False, "error": "preview/episode_index require schema_version: 2"}
+                res = rnd.restore_and_randomize(cfg, data_dir=data_dir, settle_fn=_settle)
             out = dict(res)
             out["ok"] = bool(res.get("ok"))
             if not out["ok"]:
@@ -264,7 +278,12 @@ def _dispatch(req: dict) -> dict:
             snap = rnd.load_snapshot(data_dir)
             if snap is None:
                 return {"ok": False, "error": "没有快照文件，先跑 --snapshot"}
-            probs = rnd.validate_snapshot(cfg, snap, data_dir)
+            if rnd.schema_version(cfg) == 2:
+                from fasim.replicator.sdg.randomization_v2 import validate_snapshot
+                from fasim.replicator.sdg.randomization_backend import IsaacLayoutBackend
+                probs = validate_snapshot(cfg, snap, IsaacLayoutBackend())
+            else:
+                probs = rnd.validate_snapshot(cfg, snap, data_dir)
             return {"ok": True, "problems": probs}
 
         if verb == "randomize_snapshot":

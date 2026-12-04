@@ -810,7 +810,20 @@ def cmd_randomize(args: argparse.Namespace) -> int:
         return 1
     data_dir = str(getattr(task_cfg, "output_dir", "") or _rt.data_root())
 
+    data_dir = str(getattr(args, "data_dir", "") or data_dir)
     cfg = dict(getattr(task_cfg, "randomize", {}) or {})
+    if getattr(args, "config", ""):
+        import yaml
+        raw = yaml.safe_load(Path(args.config).expanduser().read_text(encoding="utf8"))
+        if not isinstance(raw, dict):
+            raise ValueError("Randomization file must be a mapping")
+        cfg = dict(raw.get("randomize", raw))
+    if getattr(args, "seed", None) is not None:
+        cfg["seed"] = args.seed
+    is_v2 = cfg.get("schema_version", 1) == 2
+    if not is_v2 and (getattr(args, "preview", False) or getattr(args, "restore_baseline", False) or getattr(args, "episode", None) is not None):
+        _log("ERROR --preview/--episode require schema_version: 2")
+        return 1
     if not cfg:
         _log(f"ERROR 任务 {robot}/{task} 的 yaml 里没有 randomize: 段")
         _log("       需要至少一段 objects 声明（见 configs/*/tasks/*.yaml 示例）")
@@ -821,6 +834,9 @@ def cmd_randomize(args: argparse.Namespace) -> int:
     ry = getattr(args, "range_y", None)
     rz = getattr(args, "range_z", None)
     if any(v is not None for v in (rx, ry, rz)):
+        if is_v2:
+            _log("ERROR v2 ranges belong to named regions/sample.offset in the YAML")
+            return 1
         for obj in (cfg.get("objects") or []):
             if obj.get("follow"):
                 continue          # follow 的物体不单独随机
@@ -883,20 +899,31 @@ def cmd_randomize(args: argparse.Namespace) -> int:
     ok_n = 0
     warns: list[str] = []
     for i in range(rounds):
-        resp = _request({"cmd": "randomize", "data_dir": data_dir, "cfg": cfg},
-                        timeout=120)
+        payload = {"cmd": "randomize", "data_dir": data_dir, "cfg": cfg}
+        if is_v2:
+            payload["preview"] = bool(getattr(args, "preview", False))
+            payload["restore_baseline"] = bool(getattr(args, "restore_baseline", False))
+            if getattr(args, "episode", None) is not None:
+                payload["episode_index"] = args.episode + i
+        resp = _request(payload, timeout=120)
         if not resp.get("ok"):
             _log(f"ERROR 第 {i+1} 轮失败: {resp.get('error', '未知错误')}")
             warns.extend([str(resp.get("error"))])
             continue
         ok_n += 1
+        if resp.get("preview"):
+            import json
+            _log("预览（未修改场景、未推进回合计数）：")
+            print(json.dumps(resp["layout"], indent=2, ensure_ascii=False))
+        if resp.get("manifest"):
+            _log(f"布局记录: {resp['manifest']}")
         w = resp.get("warnings") or []
         warns.extend(w)
         applied = resp.get("applied") or []
         _log(f"第 {i+1}/{rounds} 轮: {len(applied)} 个物体, seed={resp.get('seed')}"
              + (f", {len(w)} 条告警" if w else ""))
         for a in applied:
-            _log(f"    {a['prim']}: offset={a.get('offset')}"
+            _log(f"    {a['prim']}: target={a.get('target')}"
                  + (f" verify_err={a.get('verify_err_m')}m" if "verify_err_m" in a else ""))
         for msg in w:
             _log(f"    WARN {msg}")
@@ -2479,6 +2506,12 @@ def build_parser():
                      help="临时覆盖 x 半幅（米）")
     rnd.add_argument("--range-y", dest="range_y", type=float, default=None)
     rnd.add_argument("--range-z", dest="range_z", type=float, default=None)
+    rnd.add_argument("--config", default="", help="随机化 YAML 文件，覆盖任务 randomize 段")
+    rnd.add_argument("--data-dir", default="", help="该配置独立的快照/布局目录")
+    rnd.add_argument("--restore-baseline", action="store_true", help="v2 恢复初始布局并清零速度，不推进回合计数")
+    rnd.add_argument("--preview", action="store_true", help="v2 只采样和显示布局，不修改场景")
+    rnd.add_argument("--seed", type=int, default=None, help="覆盖随机种子（v2 的 0 也是固定种子）")
+    rnd.add_argument("--episode", type=int, default=None, help="v2 起始回合索引；不填则从成功记录递增")
     rnd.set_defaults(func=cmd_randomize)
     sub.add_parser("randomize-check", help="随机化可行性验证（会给出 Script Editor 指令）").set_defaults(
         func=cmd_randomize_check)

@@ -847,3 +847,10 @@ SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `alig
 当前交接版本继续使用 `joint_pos_cmd → FK → EE 指令`，不需要修改运控 common/WBC 来采集参考。URDF 模型快照、按机器人选择模型、相机帧目录及 diag 统计修复保留，详见 [SDG 数据诊断](SDG_DIAGNOSTICS.md)。
 
 [控制器内部 EE 参考采集归档](SDG_CONTROLLER_EE_REFERENCE_ARCHIVE.md) 记录一种已在 G1D 动作采集中验证过的方案，含源码补丁与限制；运行代码已撤回，不属于安装步骤，也不要按历史说明开启 controller_reference。
+
+
+### 配置化随机布局 v2（2026-12-04 开发验证）
+
+新增 opt-in `schema_version: 2`，支持受限 prim 选择、带 footprint 的矩形区域采样、自由刚体/普通 Xform、固定 seed/episode、preview、恢复基线和布局 manifest。完整可执行配置、实验命令与边界见 [SDG_RANDOMIZATION_V2.md](SDG_RANDOMIZATION_V2.md)。未指定版本仍走旧 axes/follow/place_on；G1/G1D 未迁移。新任务优先先用独立配置和数据目录验收，不自动覆盖正式 randomize。
+
+W2 布局应用在线通过；早期随机动作暴露可达范围/底盘偏移，前移50 mm并修正USD与控制器原点后，两个已知失败样本已完整通过。尚未验收整个随机域与连续批量，正式随机化保持关闭。物体合法采样、编排完成、任务成功和采训推闭环分别验收。静态目标框已进入 layout manifest，但回放/重渲染尚未消费此文件，不能仅因 RGB 能看到白框就宣称闭环完成。

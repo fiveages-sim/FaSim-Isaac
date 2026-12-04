@@ -85,6 +85,10 @@ W2 实测提示：`ROS=fiveages` 内部运控 active 不保证同时提供 `/get
 
 W2 当前 WBC 退出 OCS2 会恢复默认全身模式。任务在进入 OCS2 后显式设置并确认身体、底盘、双臂模式；退出回 HOLD 后的默认身体状态不能用于反推任务中模式未生效。只需初始化验收时，可复用项目 control_check YAML，经 SDG 启动器运行 HOME/模式切换并返回 HOLD，不把它的成功当作完整抓放通过。用户暂停随机化时，正式任务 randomize 留空，历史采样片段不自动合并。
 
+### 场景摆位与控制器世界原点
+
+移动/旋转机器人资产后，必须同时比较 USD 刚体实测世界位姿、控制器 current_pose 及 TF world/odom；同叫 world 不代表同一个原点。W2 前移50 mm后发现固定50 mm差，项目通过无物理属性的 `motion_world_origin` 表达控制器 odom 原点，编排 runtime 的 base_link_entity_path 指向这个固定参考、frame_id=odom，再由 motion_frame_id=world 走已有 TF。真实机器人 base_prim/articulation 仍指向物理 base_link。参考应从实测/控制器初始化语义推导，不可把动态底座的某次采样随意当固定原点。世界偏移不要写成 object_position_offset（该字段是物体局部系，会随物体转动）。细节及适用边界见仓库 `docs/SDG_RANDOMIZATION_V2.md` 的前移修正记录。
+
 ### 桌面双臂任务：回位、模式及多目标复用
 
 - WBC 的 `ARM_DISABLE` 锁的是关节，不是世界系末端；腰运动会带着闲置手臂走。启用还要等待新策略连续性门控，不用关闭 `require_confirmed` 来绕过。固定桌面可验证 `BODY_LOCK` + 双臂独立且保持启用；同时验证接近、落桌、撤离各高度的可达性，不能只测接触点。`BODY_RELATIVE` 不锁 yaw。
@@ -113,9 +117,14 @@ motion:
 
 ### 可移动视觉目标区
 
+2026-12-04 新增 opt-in 随机化 v2（开发验证版）：新任务需要同时移动自由刚体与普通 Xform 时，先读仓库 `docs/SDG_RANDOMIZATION_V2.md`，用项目独立 YAML + 独立 data-dir 做 snapshot → preview → apply → restore-baseline；严格区分已实现字段与原设计提案。支持受限 selector、矩形区域、显式 footprint 和确定性 seed/episode；无 IK/碰撞约束。G1/G1D 不自动迁移；用户未要求启用或随机布局动作尚未通过时，正式 task.randomize 保持原值。不得把纯视觉标记交给 RigidPrim 试读或运行时补 physics schema。
+
+布局测试与动作测试分开：每轮先确认底座世界姿态、夹爪已释放且远离待移动物体。编排超时或底盘偏转后先重载/确认恢复，恢复检查失败就停止该轮，不因包装脚本退出而继续。W2 曾发现远端超时及偏转，前移并修正坐标原点后两个失败样本已通过，仍需明确记录成功和失败 seed；布局读回成功不等于动作可达。可依用户要求先通过项目机器人摆位调整工作空间，再按相同 seed 复测，不默默放宽容差。位移/偏航与倾倒均需监测。
+
+
 桌面白框等标记可做成共享资产的独立 Xform，内部带放置参考 frame；项目只引用并摆放，避免把线烘焙进桌面纹理。当前 `randomize.objects[].axes` 是相对初始快照的对称平移半范围，单位米；每轮恢复后再偏移。目标框与物体各配一项即可独立随机化，不需要碰撞或刚体属性。编排放置目标要动态查询对应对象及子 frame，不能仍使用固定世界坐标。先检查桌面边界、物体半尺寸和区域间隔，再在线检查可达性。
 
-随机化、编排查询与数采回放是不同通路：`randomize.py` 有非刚体 Xform 回退，但当前 `scripts/live_capture.py` 对 `tracked_prims` 创建 `RigidPrim`。纯视觉标记不能仅靠列进 `tracked_prims` 就宣称姿态录制及回放已支持；它在 RGB 中可见也不证明离线重新渲染时能还原位置。将此项列为待验证/待开发，不能为绕过接口默认给标记添加会受重力影响的刚体。离线 USD 验证不替代 PhysX、ROS 和相机实测。
+随机化、编排查询与数采回放是不同通路：`randomize.py` 有非刚体 Xform 回退，但当前 `scripts/live_capture.py` 对 `tracked_prims` 创建 `RigidPrim`。纯视觉标记不能仅靠列进 `tracked_prims` 就宣称姿态录制及回放已支持；它在 RGB 中可见也不证明离线重新渲染时能还原位置。v2 的 layout manifest 已可记录静态框，但回放/重渲染消费尚待开发；将此项列为待验证/待开发，不能为绕过接口默认给标记添加会受重力影响的刚体。离线 USD 验证不替代 PhysX、ROS 和相机实测。
 
 W2 桌面接力案例及当前边界见 [W2 接入记录](../../../../docs/W2_SDG_ONBOARDING_20261204.md)。注意 USD 的 Chassis/Pad 选择与 description xacro 默认值分别核对；`Pad=type1` 不自动证明运控 TCP 或碰撞包络匹配。项目 HOME 冒烟任务不能冒充完整任务注册到 SDG。
 

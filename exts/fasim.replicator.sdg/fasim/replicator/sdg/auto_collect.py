@@ -719,6 +719,7 @@ def run_round(
     )
     summary["out_dir"] = target_out
 
+    layout_result = {}
     # ---- 1. 快照 ----
     if not skip_randomize:
         _log("[1/5] 检查初始位姿快照")
@@ -728,7 +729,7 @@ def run_round(
 
         # ---- 2. 随机化 ----
         _log("[2/5] 随机化物体")
-        ok, _ = randomize_once(robot_key, task_key, ctx)
+        ok, layout_result = randomize_once(robot_key, task_key, ctx)
         if not ok:
             summary["failed_at"] = "randomize"
             return summary
@@ -744,6 +745,19 @@ def run_round(
         summary["failed_at"] = "capture_start"
         return summary
     summary["out_dir"] = actual_out
+
+    # v2 layouts include static Xforms absent from per-frame rigid-body capture.
+    # Keep the exact applied layout with the episode; never draw another sample.
+    if layout_result.get("layout", {}).get("schema_version") == 2:
+        try:
+            from .randomization_v2 import _atomic
+            layout_path = Path(actual_out) / "randomization_layout.json"
+            _atomic(layout_path, layout_result["layout"])
+            summary["randomization_layout"] = str(layout_path)
+        except Exception as exc:
+            stop_capture()
+            summary.update(failed_at="layout_manifest", error=str(exc))
+            return summary
 
     # ---- 4. 跑编排 ----
     _log("[4/5] 跑编排")
