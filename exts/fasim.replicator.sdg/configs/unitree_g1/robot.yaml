@@ -92,3 +92,61 @@ planning:
   ee_frames:
     left: left_tcp
     right: right_tcp
+
+# 辅助回放初版：仅供回放使用，不改变采集/训练参数。
+# 指令语义见 docs/SDG_REPLAY.md；关节回放保留当前场景增益。
+replay:
+  version: 1
+  namespace: ""
+  homing_seconds: 2.0
+  prepare_timeout_sec: 15.0
+  stall_timeout_sec: 15.0
+  joints:
+    source: cmd
+    # 白名单之外的关节完全不写入，mimic 由资产处理。
+    include:
+      - left_shoulder_*
+      - right_shoulder_*
+      - left_elbow_joint
+      - right_elbow_joint
+      - left_wrist_*
+      - right_wrist_*
+      - left_gripper_joint
+      - right_gripper_joint
+    exclude: []
+  controllers:
+    manager: controller_manager
+    # 仅让出这些上身控制器；不停止 joint_state_broadcaster 或外部策略。
+    joint_pause: [ocs2_arm_controller, left_gripper_controller, right_gripper_controller]
+    ee_required: [ocs2_arm_controller, left_gripper_controller, right_gripper_controller]
+    restore_after_joints: false
+  ee:
+    source: fk_command
+    transport: pose
+    target_frame: base_link
+    topics: {left: left_target, right: right_target}
+    tcp_frames: {left: left_tcp, right: right_tcp}
+    feedback_topics: {left: left_current_target, right: right_current_target}
+    joint_state_topic: joint_states
+    tf_topic: tf
+    tf_static_topic: tf_static
+    max_tf_age_sec: 0.25
+    feedback_timeout_sec: 3.0
+    mode_settle_sec: 0.5
+    fsm:
+      state_topic: fsm_state
+      command_topic: fsm_command
+      required_state: 3
+      transitions: [2, 3]
+  grippers:
+    # 与 adaptive_gripper_controller 的 closed/open 行程对应，不从数据极值推断。
+    left:
+      joint: left_gripper_joint
+      topic: left_gripper_controller/target_percent
+      position_at_zero: -0.02
+      position_at_one: 0.0245
+    right:
+      joint: right_gripper_joint
+      topic: right_gripper_controller/target_percent
+      position_at_zero: -0.02
+      position_at_one: 0.0245

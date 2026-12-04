@@ -18,16 +18,21 @@ end = next(i for i in range(start + 1, len(arm.body)) if isinstance(arm.body[i],
 setup = compile(ast.Module(body=arm.body[start:end], type_ignores=[]), '<capture detector setup>', 'exec')
 
 class DetectorStartupTests(unittest.TestCase):
-    def check_setup(self, current, previous):
+    def check_setup(self, current, previous, automatic=False):
         package = ModuleType('fasim.replicator.sdg'); package.completion = completion
         env = {'task': SimpleNamespace(done_when={'object': 'tube', 'rack': 'rack'}),
-               'obj_views': current, '_S': {'obj_views': previous}, '_log': lambda msg: None}
+               'evaluate_on_stop': automatic, 'obj_views': current, '_S': {'obj_views': previous}, '_log': lambda msg: None}
         with patch.dict(sys.modules, {'fasim.replicator.sdg': package}):
             exec(setup, env)
         return env['done_checker']
 
     def test_first_capture_uses_current_objects(self):
         self.assertIsNotNone(self.check_setup({'tube': object(), 'rack': object()}, {}))
+
+    def test_automatic_capture_forces_final_evaluation_for_any_robot(self):
+        c = self.check_setup({'tube': object(), 'rack': object()}, {}, automatic=True)
+        self.assertTrue(c.evaluate_on_stop)
+        self.assertFalse(c.stop_on_complete)
 
     def test_previous_task_does_not_disable_new_task(self):
         self.assertIsNotNone(self.check_setup({'tube': object(), 'rack': object()}, {'old': object()}))

@@ -48,7 +48,7 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 4. SDG 用 Replicator／仿真状态采集；CLI → Isaac 为 Unix socket，编排／推理 → 运控和仿真查询为 ROS。分别排查，不把话题录制教程当作 SDG 实现。
 5. SDG 与编排是两套配置；核对 robot/task key、物体 prim、坐标系和 skill 注册。SDG 启动编排保留 `--no-reset --no-ensure-ros2-stack`。
 6. `joint_pos` 是观测，`joint_pos_cmd` 是目标。实测末端用动态刚体＋TCP，指令末端由匹配的 planning URDF 做 FK。基座运动、四元数顺序和夹爪语义必须与部署一致。
-7. 当前 `done_when` 为插管几何判据，成功会锁存；人工检查收尾是否破坏结果。编排退出 0 不能当成功标签。G1 已启用可选 `feedback_step`/`feedback_gain` 插入反馈；旧 `align_segments`／无反馈超时实验仍已回退，两者不要混淆。
+7. 当前 `done_when` 为插管几何判据；自动采集在完整编排结束后检查末尾连续帧，不锁存中途成功。任务失败只影响标签和训练导出，不改变动作或结束批次。编排退出 0 不能当成功标签。G1 已启用可选 `feedback_step`/`feedback_gain` 插入反馈；旧 `align_segments`／无反馈超时实验仍已回退，两者不要混淆。
 8. 编排 `.venv` 与 LeRobot `.venv-train` 分离；新电脑不依赖残留的 LeRobot editable 子模块。训练／离线导出清理进程 `PYTHONPATH`，在线推理 source ROS 并检查实际 NumPy 路径、禁用 cv_bridge。
 
 保留已有改动；不自动 reset、stash、更新全部子模块或把开发分支改成 main。子模块按团队指定分支记录 SHA；更新到同一分支最新和向 main 合并是不同动作。父仓不能 fast-forward 时不强推或重置，用有针对性的兼容修改与回归报告说明 merge 潜力。

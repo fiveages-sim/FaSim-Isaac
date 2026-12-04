@@ -14,8 +14,8 @@
 漏任何一步都会出问题：忘了 record snapshot → 随机化用错基准；忘了 stop
 → 一直往磁盘写；忘了 trim → 训练集里一半是机器人站着不动的画面。
 
-所以把 6 步收成一个命令，中途任一步失败就停下并保留现场（数据不删，
-方便排查）。
+所以把 6 步收成一个命令。编排决定动作与 HOME，完整执行后判定结果；
+任务失败保留数据并进入下一轮，默认运行到指定轮数或用户中断。
 
 流程与状态机
 ============
@@ -229,6 +229,7 @@ def start_capture(robot_key: str, task_key: str, out_dir: str, every: int = 10,
         "record_joints": True,
         "record_ee": True,
         "record_objects": True,
+        "evaluate_on_stop": True,
     }
     from . import batches
     batch = batches.active(robot_key, task_key)
@@ -274,24 +275,10 @@ HOME_ONLY_TASK = "home_only"
 
 def recover_home(robot_key: str, task_key: str, scene: str = "default",
                  motion_launch_mod=None) -> int:
-    """编排中途失败后，强制让机器人回 HOME 再允许进入下一轮。
+    """Explicit legacy HOME helper; automatic collection never calls it.
 
-    为什么必须有
-    ------------
-    task_queue 是「顺序执行、失败即 abort」：任何一块失败（比如 block 7
-    insert 的悬空对齐超限），后面的 block 8（抬离）和 block 9
-    （FSM HOME → HOLD）都**不会执行**。机器人就停在半空，而 `sdg.sh auto`
-    立刻开下一轮 → 下一轮首帧是半空姿态 → 抓取失败 → 连锁失败。
-
-    实测（G1，2026-11-19，run_004/005 失败后）：
-      - 下一轮首帧手臂 |q| 均值 849 mrad（正常 home 57 mrad）
-      - pack 的 FK 反解 base 跟着偏，末端动作标签错 175~185mm
-
-    现在 fk.py 已改成用首帧真实关节角反解（那种情况下标签也准），但
-    「从半空姿态开始动作」本身依然会让抓取失败，所以恢复归位仍然必要。
-
-    设计取舍：只在编排**非用户中断**失败时跑。rc==130 是用户 Ctrl+C，
-    此时不应再拉起一个子进程去动机器人。
+    Collection actions, including failure continuation and HOME, belong in
+    the motion workspace. Kept for callers explicitly requesting this utility.
     """
     if motion_launch_mod is None:
         from fasim.replicator.sdg import motion_launch as motion_launch_mod
@@ -719,9 +706,6 @@ def run_round(
     # ---- 0. 任务上下文 ----
     try:
         ctx = _resolve_task_ctx(robot_key, task_key)
-        recovery = str((getattr(ctx.get("cfg"), "motion", {}) or {}).get("failure_recovery", "home"))
-        if recovery not in ("home", "stop"):
-            raise ValueError("motion.failure_recovery must be home or stop")
     except Exception as exc:  # noqa: BLE001
         _log(f"ERROR 读任务配置失败: {exc}")
         summary["failed_at"] = "load_config"
@@ -766,6 +750,7 @@ def run_round(
     summary["motion_log"] = str(Path(actual_out) / "motion.log")
     rc = run_orchestration(robot_key, task_key, scene=scene, log_path=summary["motion_log"])
     summary["motion_rc"] = rc
+    summary["interrupted"] = rc in (130, -2)
     if rc != 0:
         _log(f"   WARN 编排退出码 {rc}（可能超时/中断，但仍会收尾保存数据）")
     # Exit code describes orchestration execution, not physical task success.
@@ -785,8 +770,8 @@ def run_round(
     summary["done"] = stop_resp.get("done")
 
     # ---- 任务是否真的完成 ----
-    # 完成检测命中 → stop_reason=task_completed（与 stop_on_complete 无关，
-    # 那个开关只控制"要不要提前停采集"）。没命中就是 manual / max_frames。
+    # 自动采集在完整编排后评估最后连续帧，不提前停采集或锁存中途成功。
+    # 几何成功标记与动作执行状态分开记录。
     task_done = str(summary.get("stop_reason") or "")
     has_done_detector = bool((ctx.get("cfg") is not None)
                              and getattr(ctx["cfg"], "done_when", None))
@@ -797,24 +782,10 @@ def run_round(
         task_ok = (rc == 0)
     summary["task_done"] = task_done
 
-    # ---- 5b. 失败后归位（保证下一轮从 home 开始） ----
-    # 失败即 abort 的 task_queue 不会执行最后一块 FSM HOME，机器人停在半空。
-    # 不归位的话，下一轮从半空/扭曲姿态起步，几乎必然再失败（连锁失败）。
-    #
-    # 触发条件用「任务没完成」而不是退出码（理由见第 4 步的注释）：
-    #   - 成功轮不做多余的 6s 归位
-    #   - rc==130 是用户 Ctrl+C —— 用户要停，不要再去动机器人
-    #   - 必须在 stop_capture() 之后，否则这 6s 的 HOME 插值会被录进本轮数据
-    need_recovery = (not task_ok) and rc != 130
-    if need_recovery and recovery == "stop":
-        summary["requires_scene_reset"] = True
-        _log("   本任务 failure_recovery=stop：保存本轮后停止批次，不自动 HOME。"
-             "请检查夹持物和机器人状态，恢复场景初态后再继续。")
-    elif need_recovery:
-        if summary["frames"] <= 0:
-            _log("   本轮没采到帧，跳过归位（多半是采集没起来，先查 Isaac）")
-        else:
-            summary["recover_rc"] = recover_home(robot_key, task_key, scene=scene)
+    # Motion owns the complete action sequence, including HOME. Task outcome
+    # is a label, never a request for extra motion, scene reset or batch abort.
+    summary["motion_completed"] = rc == 0
+    task_ok = task_ok and summary["motion_completed"]
 
     summary["task_success"] = bool(summary["frames"] > 0 and task_ok)
     if summary["frames"] > 0 and not task_ok:
@@ -873,9 +844,9 @@ def run_batch(
     tail_sec: float = 1.5,
     do_trim: bool = True,
     do_pack: bool = True,
-    stop_on_fail: bool = True,
+    stop_on_fail: bool = False,
     skip_randomize: bool = False,
-    retries: int = 1,
+    retries: int = 0,
     restart_hint_every: int = 5,
     do_export: bool = False,
     prune_keep: int = 8,
@@ -884,11 +855,11 @@ def run_batch(
     """跑 N 轮。每轮独立（各自随机化 + 独立目录）。
 
     Args:
-        retries: 某轮失败后重试几次（默认 1）。长跑（几十轮）时建议保留 ——
+        retries: 基础设施失败后额外重试几次（默认 0，保证轮数明确）。
             偶发的 socket 超时、编排进程异常退出都会让单轮失败，但下一轮
             通常就好了。重试会**用新的 run_NNN 目录**（失败的目录保留，
             便于排查，也能人工删）。
-        stop_on_fail: 重试用尽后是否中止整个批次。
+        stop_on_fail: 显式要求基础设施失败后中止；默认继续到指定轮数。任务失败不触发。
         restart_hint_every: 每跑这么多轮提醒一次「建议重启 Isaac」。
             **实测 RTF 会逐轮下降**（138Hz → 92Hz / 5 轮，降幅约 33%），
             重启后恢复。原因未能完全定位（已排除内存、annotator 累积），
@@ -927,7 +898,7 @@ def run_batch(
                 prune_keep=(-1 if batch_export else prune_keep),
                 robot_type=robot_key,
             )
-            if r.get("ok") or r.get("requires_scene_reset"):
+            if r.get("ok") or r.get("interrupted"):
                 break
 
         r["attempts"] = attempt + 1
@@ -937,8 +908,8 @@ def run_batch(
             tag = f"任务失败(stop_reason={r.get('task_done') or '?'})"
         _log(f"第 {i + 1} 轮结束: {tag}，用时 {r.get('elapsed_sec', 0)}s"
              + (f"（重试 {attempt} 次）" if attempt else ""))
-        if r.get("requires_scene_reset"):
-            _log("批次已停止：当前任务需要人工恢复场景，未启动下一轮。")
+        if r.get("interrupted"):
+            _log("用户已中断，保存本轮后停止批次，不启动下一轮。")
             break
         if not r.get("ok") and stop_on_fail:
             _log("重试用尽仍失败，按 stop_on_fail 中止后续轮次")

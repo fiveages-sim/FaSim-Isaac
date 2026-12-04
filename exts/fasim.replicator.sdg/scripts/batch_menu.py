@@ -120,17 +120,17 @@ def manage(menu, robot, task, state):
     if root is None:
         menu._log('请先选择批次')
         return
-    operation=menu.pick('批量工具',[(x,x) for x in ('pack','trim','info','shots','diag','fk','bench','删除选中会话','删除整个批次')],allow_back=True)
+    operation=menu.pick('批量工具',[(x,x) for x in ('pack','trim','info','shots','diag','fk','bench','清理已导出原始数据','删除选中会话','删除整个批次')],allow_back=True)
     if operation == menu.BACK:return
     sessions=menu.runtime.list_sessions(robot=robot,task=task,search_root=root/'raw',limit=100000)
     if not sessions:
         menu._log('当前批次没有会话')
         if operation != '删除整个批次':return
-    if operation.startswith('删除'):
+    if operation.startswith('删除') or operation == '清理已导出原始数据':
         # A live socket with no trustworthy reply is not safe to delete around.
         if menu.runtime.socket_path().exists():
             st=menu._request({'cmd':'status'})
-            if not st.get('ok') or st.get('capturing') or st.get('status') == 'capturing':
+            if not st.get('ok') or st.get('armed') or st.get('capturing') or st.get('status') == 'capturing':
                 menu._log('运行状态无法确认或正在采集，先停止采集再删除')
                 return
         if any(x.get('incomplete') for x in sessions):
@@ -153,6 +153,17 @@ def manage(menu, robot, task, state):
         names=menu.pick_multi('选择会话',[(s['name'],f"{s['name']} {s['frames']}帧") for s in sessions],default=[],allow_empty=True)
     if not names:return
     menu._log(f'{operation}: '+', '.join(names))
+    if operation == '清理已导出原始数据':
+        datasets = sorted(p.parent.parent for p in (root/'lerobot').glob('*/meta/sdg_sources.json'))
+        if not datasets:
+            menu._log('没有带来源清单的 LeRobot 数据集，请使用新版 export 导出后再清理。')
+            return
+        dataset = menu.pick('选择保留的数据集', [(str(p), p.name) for p in datasets], allow_back=True)
+        if dataset == menu.BACK:return
+        # The command verifies before asking for the irreversible final step.
+        menu.run([str(menu.SDG_SH), 'raw-clean', '--batch', str(root), '--dataset', str(dataset),
+                  '--runs', *names, '--apply'])
+        return
     if operation=='删除选中会话':
         menu._log('删除 raw 和对应 npz；已导出的 LeRobot 不改动，需重新导出新数据集排除这些轨迹。')
         if menu.ask('输入 DELETE 确认永久删除')=='DELETE':batches.delete_sessions(root,names)

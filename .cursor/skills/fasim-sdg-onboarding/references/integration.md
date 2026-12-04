@@ -30,7 +30,7 @@ G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试�
 
 当前 live 数据根来自 `FASIM_SDG_DATA`（默认 `~/fasim_data`），控制 socket 位于其 `.runtime` 下；若设 `FASIM_SDG_RUNTIME`，两边也要一致。Isaac 与 CLI 使用相同设置。交付示例的任务 `output.dir` 留空；它影响离线 recorder 和初态快照。live 会话按所选批次／显式 --out 或默认 run 分配规则输出，不能用 YAML 的 output.dir 统一覆盖所有入口。跨机器核对实际会话路径和快照路径。
 
-`done_when` 当前按世界 xy/z 和物体 +Z 倾角判定，不适用于任意倾斜插孔或其他任务。缺物体姿态时实现会跳过倾角检查；采集配置必须包含该数据。首次成功会锁存，还要人工检查后续归位没有破坏结果。以成功、悬空对齐、错孔/旁落、倾倒样本分别验证，不能只用成功样本标定阈值。
+`done_when` 当前按世界 xy/z 和物体 +Z 倾角判定，不适用于任意倾斜插孔或其他任务。自动采集在完整编排结束后检查末尾连续帧，要求判据使用的位置与姿态字段完整有限，不锁存中途成功。直接采集的旧锁存模式仍可用，不能混淆。以成功、悬空对齐、错孔/旁落、倾倒样本分别验证，不能只用成功样本标定阈值。
 
 ## 编排配置
 
@@ -40,7 +40,7 @@ G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试�
 - `.meta/objects/*.yaml`：动态物体 `object_prim_path` 和局部 grasp frame。物体实时位姿经 `/get_entity_state`，静态抓取偏移经 `/get_prim_attribute`。
 - 任务 YAML：`task_key`、`default_scene`、`scene_presets`、`runtime_defaults`、`task_queue`。先 HOME/单步，再组成完整动作及收尾。
 - 技能用 composer 当前 registry 中的名字。新增一个 YAML 名称不会自动生成 skill。配置接入中若缺少现有技能，先报告缺口；实现/注册属于另行授权的开发。
-- SDG 任务 YAML 的 `motion: {workspace, robot, task}` 指定项目（workspace 相对 FaSim 根）；新任务优先改配置。默认失败 HOME 复用同一项目的 home_only；`motion.failure_recovery: stop` 则保存失败轮并停止批次、不归位。G1 当前选 stop，G1D 保持默认。旧配置才回退 DEFAULT_MAP。
+- SDG 任务 YAML 的 `motion: {workspace, robot, task}` 指定项目（workspace 相对 FaSim 根）；新任务优先改配置。自动采集不再调用失败 HOME 或根据任务判定停止批次；HOME 应写进任务编排，旧 motion.failure_recovery 不再生效。旧配置才回退 DEFAULT_MAP。
 
 显式 `--workspace` 指向项目的 `motion/G1` 或 `motion/G1D`；不能再用旧 examples 工作区寻找已迁走的试管任务。不要照搬旧文档的 `--scene lift`；当前试管示例是 `default`，新任务看自己的 scene_presets。
 

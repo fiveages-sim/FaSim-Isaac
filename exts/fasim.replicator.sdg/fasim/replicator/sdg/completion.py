@@ -3,15 +3,18 @@
 配置通过 done_when 指定物体/架子 label、架子局部孔偏移和阈值。
 每帧由架子当前位姿计算孔的世界位置，检查物体中心的水平距离、
 相对世界高度 dz = object_z - hole_z，以及物体 +Z 与世界 +Z 的夹角。
-连续若干帧满足后锁存成功；后续物体被碰倒不会撤销该状态。
+自动采集使用 evaluate_on_stop：只缓存最后连续帧，完整编排结束后判定。
+直接采集可沿用旧逐帧锁存模式；两种模式都不负责机器人动作。
 
 当前默认值来自试管入架参考任务，G1/G1D 均可使用相应任务配置。
 换物体、孔或插入方向需要重新标定；其他任务需要另写判据。
-缺物体/架子位置或架子姿态时不判成功；缺物体姿态时会跳过倾角检查，
-因此调用方必须核对采集字段，不能把缺姿态的结果当作完整姿态验收。
+缺物体/架子位置或架子姿态时不判成功；最终判定还要求倾角判据使用的
+物体姿态完整有限。旧锁存模式缺物体姿态时仍跳过倾角检查。
 """
 
 from __future__ import annotations
+
+from collections import deque
 
 import numpy as np
 
@@ -105,7 +108,10 @@ class CompletionChecker:
         # 连续多少帧满足才算（防抖：试管经过孔口上方时会瞬间重合）
         self.min_consecutive = max(1, int(self.cfg.get("consecutive_frames", 8)))
         # 完成后是否立即停；False 时只返回判定，由外部决定（默认 True）
-        self.stop_on_complete = bool(self.cfg.get("stop_on_complete", True))
+        self.evaluate_on_stop = bool(self.cfg.get("evaluate_on_stop", False))
+        self.stop_on_complete = (not self.evaluate_on_stop
+                                 and bool(self.cfg.get("stop_on_complete", True)))
+        self._final_window = deque(maxlen=self.min_consecutive)
 
         self._streak = 0
         self._done = False
@@ -116,6 +122,15 @@ class CompletionChecker:
 
     def update(self, payload: dict) -> dict | None:
         """喂一帧。完成时返回判定 dict，否则返回 None（之后不再返回）。"""
+        if self.evaluate_on_stop:
+            # Keep only object state, never camera arrays. Outcome is evaluated
+            # after the full orchestration, so an earlier success cannot latch.
+            keys = [f"obj/{label}_{field}" for label in (self.object_label, self.rack_label)
+                    for field in ("pos", "quat")]
+            self._final_window.append({key: np.array(payload[key], copy=True)
+                                       for key in keys if key in payload}
+                                      | {"frame": payload.get("frame", -1)})
+            return None
         if self._done:
             return None
 
@@ -177,10 +192,33 @@ class CompletionChecker:
             "frame": self._done_frame,
         }
 
+    def finalize(self) -> dict | None:
+        """Evaluate the final consecutive frames without affecting motion."""
+        if not self.evaluate_on_stop:
+            return None
+        checker = CompletionChecker(dict(self.cfg, evaluate_on_stop=False, stop_on_complete=False))
+        verdict = None
+        required = [f"obj/{self.object_label}_pos", f"obj/{self.rack_label}_pos",
+                    f"obj/{self.rack_label}_quat"]
+        if self.max_tilt_deg is not None:
+            required.append(f"obj/{self.object_label}_quat")
+        for payload in self._final_window:
+            valid = all(key in payload and np.asarray(payload[key]).size == (4 if key.endswith('_quat') else 3)
+                        and np.isfinite(payload[key]).all() for key in required)
+            verdict = checker.update(payload if valid else {})
+        self._streak = checker._streak
+        self._done = checker._done
+        self._done_frame = checker._done_frame
+        self._last_d_xy_mm = checker._last_d_xy_mm
+        self._last_dz_mm = checker._last_dz_mm
+        self._last_tilt_deg = checker._last_tilt_deg
+        return verdict
+
     def status(self) -> dict:
         """当前状态（供 socket status 查询/日志）。"""
         return {
             "enabled": True,
+            "evaluate_on_stop": self.evaluate_on_stop,
             "object": self.object_label,
             "rack": self.rack_label,
             "xy_tol_mm": round(self.tol_m * 1000.0, 2),

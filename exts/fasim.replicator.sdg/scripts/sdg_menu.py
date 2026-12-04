@@ -1062,15 +1062,15 @@ def menu_replay(robot: str, task: str, state: dict) -> None:
     drive = pick(
         "驱动方式",
         [
-            ("joints", "joints  逐帧驱关节（纯 Isaac，不需要运控）"),
-            ("ee", "ee      末端位姿发运控（需运控在跑，会锁底盘+切 FSM）"),
+            ("joints", "joints  按配置白名单驱关节（先让出指定控制器）"),
+            ("ee", "ee      按配置转换坐标并发送连续末端目标"),
         ],
         1, allow_back=True,
     )
     if drive == BACK or drive == "quit":
         return
-    print(f"{DIM}  注: 回放结束后会停在最后一帧，不交还运控"
-          f"（如需要用 --restore-cm）{NC}")
+    print(f"{DIM}  按机器人与任务 replay 配置运行；关节回放默认保留让出状态，"
+          f"随后做 EE 回放需恢复控制器或重开场景。{NC}")
 
     if drive == "joints":
         src = pick(
@@ -1086,8 +1086,6 @@ def menu_replay(robot: str, task: str, state: dict) -> None:
         run([str(SDG_SH), "live", str(ep), "--robot", robot, "--task", task,
              "--drive", "joints", "--joint-src", src, "--wait"])
     else:
-        if not ask_yes("确认运控已在跑，且 FSM 可切到 OCS2", True):
-            return
         run([str(SDG_SH), "live", str(ep), "--robot", robot, "--task", task,
              "--drive", "ee", "--wait"])
 

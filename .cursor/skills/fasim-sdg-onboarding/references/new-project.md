@@ -57,7 +57,7 @@
 - `task_key/default_scene/scene_presets/runtime_defaults/task_queue`，按 schema 写；scene 名称取自新任务，不能固定为历史 lift/default。
 - `.meta/objects`（或单任务内联 objects）：动态物体 prim、grasp frame、局部偏移、目标孔/放置点。`/get_entity_state` 读动态姿态，`/get_prim_attribute` 读局部属性，两者不可混用。
 - 每段的 motion frame 与 TCP 语义。编排四元数按文档通常为 xyzw；SDG NPZ 为 wxyz，不直接搬数组。
-- `home_only` 是 SDG 默认失败归位任务名。若归位会撞到夹持物，任务应选 `failure_recovery: stop`；即使有 home_only，也不意味着失败时可以无条件执行。
+- 归位必须由编排文件定义；SDG 不因任务判定插入 home_only。预期的任务失败要在编排内完成剩余动作与收尾，连接或 TF 故障另行报告。
 - 夹爪、双臂独立/耦合、底盘及身体状态的前置条件和收尾。用现有技能表达，不新增注册代码。
 
 ## 4. 静态检查，然后运行 A/B
@@ -92,10 +92,9 @@ motion:
   workspace: environment/fa-project-usd/<series>/<project>/motion/<model>
   robot: <shared_robot_key>
   task: <motion_task_key>
-  failure_recovery: stop
 ```
 
-该字段是通用配置，`stop` 适合尚在调试的任务；省略时为 `home`。恢复机制并非物理成功判据。SDG task_key 和编排 task_key 可以不同，但必须显式绑定。
+这些字段是通用任务绑定配置。SDG task_key 和编排 task_key 可以不同，但必须显式绑定；HOME 与任务失败后的动作由编排定义，不再使用旧的 failure_recovery 配置。
 
 **成功检测边界**：当前 done_when 是竖直插管几何判据，不是任意抓放/开门/W2任务的表达式引擎。非适用任务先不配置该判据，用“采集 + 编排 + 正常停止 + 人工验收”验证数据链，并将自动成功标签列为未完成。不要配置一个假的 rack、把进程退出 0 标成任务成功，或为了满足自动流程而修改公共检测代码。若用户要求全自动成功筛选，先说明此能力缺口。
 

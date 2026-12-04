@@ -471,6 +471,14 @@ def export_session(
     if not episodes_frames:
         raise ValueError("所有会话都没有帧")
 
+    from .capture_profile import camera_shapes
+
+    image_shapes = camera_shapes(used_sessions[0])
+    for s in used_sessions[1:]:
+        shapes = camera_shapes(s)
+        if shapes != image_shapes:
+            raise ValueError(f"{s}: 跨会话相机配置不同：{shapes} != {image_shapes}")
+
     # ``ee_absolute`` 需要 FK 反算的末端指令位姿（``left_cmd_pos`` 等），
     # 那些字段**只存在于 episode.npz**（pack 时由纯 numpy FK 算出），
     # 原始 frames/*.npz 里没有。所以这里先从 episode.npz 读出来，按
@@ -506,7 +514,7 @@ def export_session(
     frames = [f for ep in episodes_frames for f in ep]   # 扁平（用于探测 feature）
     meta = metas[0]
     n = len(frames)
-    cams = _discover_cameras(frames)
+    cams = sorted(image_shapes)
     if len(episodes_frames) > 1:
         _log(f"多会话导出：{len(episodes_frames)} 个 episode，"
              f"共 {n} 帧 → {out}")
@@ -549,12 +557,6 @@ def export_session(
         for side in ("left", "right"):
             if f"{side}_pos" in z.files:
                 ee_dim += 7  # pos3 + quat4
-        img_hw = None
-        for c in cams:
-            a = _image_to_hwc_u8(z[f"{c}_rgb"])
-            if a is not None:
-                img_hw = a.shape[:2]
-                break
 
     asp = str(action_space or "absolute").lower()
     if asp not in ("absolute", "delta", "ee_delta", "ee_absolute",
@@ -611,13 +613,13 @@ def export_session(
     # 末端实测位姿（pos3+quat4 × 左右）—— observation
     if ee_dim:
         features["observation.ee"] = {"dtype": "float32", "shape": [ee_dim]}
-    if img_hw is not None:
-        for c in cams:
-            features[f"observation.images.{c}"] = {
-                "dtype": "video",
-                "shape": [img_hw[0], img_hw[1], 3],
-                "names": ["height", "width", "channels"],
-            }
+    for c in cams:
+        h, w = image_shapes[c]
+        features[f"observation.images.{c}"] = {
+            "dtype": "video" if use_videos else "image",
+            "shape": [h, w, 3],
+            "names": ["height", "width", "channels"],
+        }
     # 末端指令位姿 —— 追溯 action 的等效末端目标（不参与训练，仅保留）
     cmd_dim = 0
     with np.load(frames[0], allow_pickle=False) as z:
@@ -682,6 +684,8 @@ def export_session(
     finally:
         req_path.unlink(missing_ok=True)
 
+    from .archive import record_export
+    record_export(used_sessions, out, asp)
     return {
         "ok": True, "out": str(out), "frames": n,
         "episodes": len(episodes_frames),

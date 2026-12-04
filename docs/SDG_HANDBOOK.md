@@ -353,7 +353,7 @@ done_when:
 
 这些数值只适用当前试管／架子资产。测试插入成功、孔上悬空、落在旁边和倒伏四种状态。`stop_on_complete=false` 会继续保留松爪和归位过程；最终成功仍看 `stop_reason=task_completed`，并人工确认末尾没有碰倒。换成开门等任务时，已有判据不够才补实现，不能只替换物体名。
 
-正式预设 `act_train` 为 20 fps、640×480、三相机及 joint／ee／object；`smoke` 为基础短样本。200 Hz 场景下 `every=10` 得到仿真时间 20 fps。有效图像更新频率和墙钟速度仍需另查。
+正式预设 `act_train` 为 20 fps、三相机及 joint／ee／object；G1D 继续使用三路 640×480，G1 新训练使用头部 1280×720、双腕 640×480，并由 G1 的 Camera=enable 层同步覆盖头部 ROS 发布尺寸。各路尺寸来自任务 YAML 的 `cameras[].resolution`；全局 width/height 会覆盖所有相机，混合分辨率时不要设置。修改尺寸后新建批次，不向旧尺寸批次追加。`smoke` 为基础短样本。200 Hz 场景下 `every=10` 得到仿真时间 20 fps。有效图像更新频率和墙钟速度仍需另查。
 
 **通过标准**：字段和实际 Stage 一致，成功／失败判据经人工校验，数据路径无歧义。
 
@@ -505,11 +505,13 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
 ./scripts/sdg.sh shots "$SESSION" --segment
 ```
 
-检查三路图像是否及时更新、关节／末端无 NaN、左右夹爪有闭合、物体字段齐全、动作与图像时间对应。用 SDG 菜单回放刚通过质检的数据；回放时不要同时运行编排或策略。CLI 参数看 `live --help`，状态用 `live-status`，结束用 `live-stop`。
+检查三路图像是否及时更新、关节／末端无 NaN、左右夹爪有闭合、物体字段齐全、动作与图像时间对应。用 SDG 菜单回放刚通过质检的数据；回放时不要同时运行编排或上身推理策略，G1 独立腿部站立策略保持开启。CLI 参数看 `live --help`，状态用 `live-status`，结束用 `live-stop`。
 
 **交互操作**：选择 act_train 批次 → 采集 → 使用本批次参数 → 核对 raw 输出 → 一键起编排 → 等收尾 → 结束采集。随后在“数据工具”依次选择 info、pack、shots、diag；需要裁剪时选 trim，它会实际写出文件。处理结果位于 npz/run_NNN，raw 中的相对链接供旧工具继续读取。完整 episode 有 FK 末端指令，裁剪文件不保留所有 EE/base/相机派生字段，不能混同。
 
 “回放（关节/末端）”会列出当前批次已打包会话；选择驱动方式和关节来源。暂停、继续、停止、查询回放进度可从另一终端的“全部命令与参数”选择 live-pause/live-resume/live-stop/live-status。不要同时给机器人发送编排、回放和推理目标。
+
+回放辅助功能初版按 robot/task 的 `replay` 配置控制权、话题和 frame；当前覆盖 G1/G1D 配置，EE 仍来自关节指令 FK。关节模式结束后默认需恢复上身运控才能继续 EE/采集。预检、测试顺序与验收边界见 [回放补充](SDG_REPLAY.md)，不改变本节采集主线。
 
 ### 9.3 批量采集命令
 
@@ -526,7 +528,7 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
   --restart-hint-every 5 --no-export
 ```
 
-`--dry-run` 仍需 Isaac 扩展在线。`--no-export` 保留完整原始帧，方便先筛选再导出；默认自动导出成功后可能清理部分帧。`--restart-hint-every` 只是提醒，不会自行重启 Isaac。轮数不等于成功轨迹数，检查失败重试、`.capture_failed.json`、完成判据和自动 HOME 收尾。
+`--dry-run` 仍需 Isaac 扩展在线。`--no-export` 保留完整原始帧，方便先筛选再导出；默认自动导出成功后可能清理部分帧。`--restart-hint-every` 只是提醒，不会自行重启 Isaac。轮数不等于成功轨迹数，默认不额外重试，任务失败仍计作一轮；检查 `.capture_failed.json`、最终完成判据和编排 HOME 收尾。
 
 **交互操作：日常一键采集**
 
@@ -537,9 +539,15 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
 
 批次参数在当前菜单及其子进程生效。另开终端直接运行原有 auto 命令，不会自动继承菜单选择；要操作同一批次，可先显式设 `FASIM_SDG_BATCH` 为已有批次的绝对路径，再核对 robot/task。新批次仍优先通过菜单创建。高级 auto 的参数以它询问的值为准，不自动等同快捷入口的轮数和采样间隔。
 
-任务 YAML 的 `motion.failure_recovery` 决定失败恢复：省略或 `home` 使用同项目 home_only；`stop` 保存失败轮后停止批次，不自动 HOME、不重试下一轮。G1 当前用 stop，G1D 保持默认。停止批次不会停止站立策略或恢复物体初态。失败后人工恢复再继续；不要在夹持状态不明时直接重跑。
+自动采集由编排文件负责全部动作（含 HOME），SDG 不根据任务成败插入归位、重置场景或停止批次；旧 `motion.failure_recovery` 不再参与自动采集。默认执行指定轮数，任务失败保留原始数据但不自动导出训练集；用户 Ctrl+C 后保存当前轮并退出。基础设施错误默认记录后继续，只有显式 `--stop-on-error` 才提前结束；`--retries` 默认 0。站立 runner 独立持续运行，SDG 不负责启动或退出它。
+
+自动采集强制 `evaluate_on_stop=true`：等待完整编排结束，再用最后连续 N 个采样帧判定几何结果，不锁存中途成功，也不提前停采集。项目内 G1/G1D 插入均配置 `feedback_failure: continue_nominal`，纠偏越界或不收敛后继续剩余计划下探、松爪、回撤及后续 HOME；TF、连接、无效数据等执行故障仍明确报错，不冒充动作已完成。修改 Isaac 进程内采集代码后须重新启动 Isaac 加载新版。
 
 编排异常会返回非零退出码；退出 0 只代表程序完成，不是任务成功标签。历史“全部成功”提示曾误统计保存完成数，本版已分开显示，旧数据本身的失败标记没有因此改变。
+
+日常调整采集参数、连续批次与原始数据清理作为补充，见 [批次维护](SDG_BATCH_MAINTENANCE.md#补充连续采集参数与训练数据归档)；长跑变慢的已知证据见 [性能排查](SDG_CAPTURE_PERFORMANCE_20261204.md)。不需要为使用这些补充重新执行部署主线。
+
+**G1 当前人工值守方式**：回放已验收，采集前相机与字段复核见 [检查记录](SDG_DATA_ARCHIVE_QA_20261204.md#正式-g1-采集前复核)。恢复可信场景初态并开启站立策略；选择 unitree_g1 → sinopec_test_tube → 新建正式批次，数据根 `~/fasim_data`、预设 act_train、every=10、默认轮数=3。首次在“随机化物体位姿”中记录初始位姿，再用“一键数采”每次采 3 轮，裁剪时间保持 2.0/1.5 秒。等三轮完成后由用户重启 Isaac、重新打开场景并启动站立策略，再选择**同一批次**继续 3 轮；轮次自动递增，不为每组三轮另建批次。组内不 Stop/Play 或退出站立策略。性能修复暂缓；此节只提供人工操作，不启动自动重启或后台采集。
 
 ### 9.4 批量数据工具与删除
 
@@ -547,7 +555,7 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
 
 删除选中会话会删除 raw/run_NNN 和对应 npz/run_NNN，要求输入 DELETE；删除整个批次要求输入 DELETE 加批次名，包含导出的 LeRobot 数据。菜单删除会记录编号上限，后续继续递增，不补洞、不重排。直接从文件管理器删除不保证更新编号记录。
 
-不按任务失败自动删数据。删除 raw 不会从已有 LeRobot 数据集剔除该 episode，需要另导出新数据集。历史原始帧已裁剪的会话禁止批量重新 pack/trim，以免覆盖完整产物。无相机的专项诊断样本可能被当前 CLI 通用筛选排除，这不等于 NPZ 损坏；详见附录实测记录，不作为训练批次操作主线。
+不按任务失败自动删数据。删除 raw 不会从已有 LeRobot 数据集剔除该 episode，需要另导出新数据集。历史原始帧已裁剪的会话禁止批量重新 pack/trim，以免覆盖完整产物。完整性筛选允许单相机、不同相机尺寸不同以及无相机的状态样本；这不代表这些样本满足当前 ACT 训练输入要求。详见 [相机导出检查](SDG_DIAGNOSTICS.md)。
 
 **验收 C**：随机化、短样本、完整样本、回放、小批量分别通过，且原始帧可追溯。
 

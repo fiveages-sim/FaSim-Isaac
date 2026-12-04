@@ -59,6 +59,7 @@ class RobotSpec:
     planning: dict[str, Any] = field(default_factory=dict)
     gripper_joints: tuple[str, ...] = ()
     expected_dof_count: int | None = None
+    replay: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -201,7 +202,8 @@ class TaskSpec:
       hole_offset: [-0.021, -0.010, 0.110]   # 孔在 rack 局部系的位置（米）
       xy_tol_m: 0.020                # xy 水平距离阈值
       consecutive_frames: 8          # 连续多少帧满足才算（防抖）
-      stop_on_complete: false        # true=检测到就停采集
+      evaluate_on_stop: true        # 整轮结束后检查最后连续帧；auto 强制开启
+      stop_on_complete: false        # 仅旧逐帧模式支持命中即停
     ```
 
     **只看 xy**：孔位的 z 是孔底，试管中心在管身中部，插到位时两者
@@ -216,6 +218,9 @@ class TaskSpec:
 
     不写这一段就完全不做完成检测（零影响）。
     """
+
+
+    replay: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

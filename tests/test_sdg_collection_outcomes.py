@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import sys
+import pytest
 from types import SimpleNamespace as NS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,48 +21,65 @@ def test_menu_does_not_call_saved_failures_successes():
     assert '未判定 1 轮' in module.collection_summary_lines([{'ok': True}])[1]
 
 
-def test_failure_stop_saves_without_home_and_blocks_next_round(monkeypatch, tmp_path):
-    monkeypatch.setattr(auto_collect, '_resolve_task_ctx', lambda *a: {'cfg': NS(motion={'failure_recovery':'stop'}, done_when={'enabled':True})})
-    monkeypatch.setattr(auto_collect, 'start_capture', lambda *a, **kw: (True, str(tmp_path)))
-    monkeypatch.setattr(auto_collect, 'run_orchestration', lambda *a, **kw: 1)
-    monkeypatch.setattr(auto_collect, 'stop_capture', lambda: (True, {'frames_saved':5, 'stop_reason':'manual'}))
+@pytest.mark.parametrize('robot', ['unitree_g1', 'unitree_g1d', 'custom_robot'])
+def test_task_failure_finishes_each_round_without_sdg_motion(monkeypatch, tmp_path, robot):
+    # Even legacy stop configuration must not let an outcome control motion.
+    monkeypatch.setattr(auto_collect, '_resolve_task_ctx', lambda *a:
+                        {'cfg': NS(motion={'failure_recovery': 'stop'}, done_when={'enabled': True})})
+    events = []
+    monkeypatch.setattr(auto_collect, 'ensure_snapshot', lambda *a: True)
+    monkeypatch.setattr(auto_collect, 'randomize_once', lambda *a: (events.append('randomize') or True, {}))
+    monkeypatch.setattr(auto_collect, 'start_capture', lambda *a, **kw:
+                        (events.append('capture_start') or True, str(tmp_path)))
+    def motion(*a, **kw):
+        events.extend(['actions', 'HOME'])
+        return 0
+    monkeypatch.setattr(auto_collect, 'run_orchestration', motion)
+    monkeypatch.setattr(auto_collect, 'stop_capture', lambda:
+                        (events.append('capture_stop_and_evaluate') or True,
+                         {'frames_saved': 5, 'stop_reason': 'manual'}))
     monkeypatch.setattr(auto_collect, 'trim_and_pack', lambda *a, **kw: {})
     def forbidden(*a, **kw):
-        raise AssertionError('must not execute automatic HOME')
+        raise AssertionError('SDG must not add motion or terminate standing')
     monkeypatch.setattr(auto_collect, 'recover_home', forbidden)
-    result = auto_collect.run_round(robot_key='any', task_key='any', out_dir=str(tmp_path), skip_randomize=True)
-    assert result['ok'] and result['task_success'] is False
-    assert result['requires_scene_reset']
-    assert result['motion_log'] == str(tmp_path/'motion.log')
-    calls = []
-    monkeypatch.setattr(auto_collect, 'run_round', lambda **kw: calls.append(kw) or result)
-    auto_collect.run_batch(robot_key='any', task_key='any', rounds=2, do_export=False)
-    assert len(calls) == 1
+    results = auto_collect.run_batch(robot_key=robot, task_key='custom_task', rounds=3, do_export=False)
+    assert len(results) == 3
+    assert all(r['ok'] and not r['task_success'] and r['motion_completed'] for r in results)
+    assert events == ['randomize', 'capture_start', 'actions', 'HOME', 'capture_stop_and_evaluate'] * 3
 
 
-def test_scene_reset_requirement_blocks_retry_even_without_saved_frames(monkeypatch):
+def test_default_batch_continues_infrastructure_failures_without_extra_attempts(monkeypatch):
     calls = []
     monkeypatch.setattr(auto_collect, 'run_round', lambda **kw: calls.append(kw) or
-                        {'ok': False, 'requires_scene_reset': True})
-    auto_collect.run_batch(robot_key='any', task_key='any', rounds=2, retries=2,
-                           do_export=False)
-    assert len(calls) == 1
+                        {'ok': False, 'failed_at': 'randomize'})
+    results = auto_collect.run_batch(robot_key='any', task_key='any', rounds=3, do_export=False)
+    assert len(calls) == len(results) == 3
 
 
-def test_default_failure_recovery_keeps_home(monkeypatch, tmp_path):
+def test_user_interrupt_stops_even_with_saved_frames_and_retries(monkeypatch, tmp_path):
     monkeypatch.setattr(auto_collect, '_resolve_task_ctx', lambda *a:
-                        {'cfg': NS(motion={}, done_when={'enabled': True})})
+                        {'cfg': NS(done_when={'enabled': True})})
     monkeypatch.setattr(auto_collect, 'start_capture', lambda *a, **kw: (True, str(tmp_path)))
-    monkeypatch.setattr(auto_collect, 'run_orchestration', lambda *a, **kw: 1)
+    calls = []
+    monkeypatch.setattr(auto_collect, 'run_orchestration', lambda *a, **kw: calls.append('interrupt') or 130)
+    monkeypatch.setattr(auto_collect, 'stop_capture', lambda:
+                        (True, {'frames_saved': 5, 'stop_reason': 'task_completed'}))
+    monkeypatch.setattr(auto_collect, 'trim_and_pack', lambda *a, **kw: {})
+    results = auto_collect.run_batch(robot_key='any', task_key='any', rounds=3,
+                                    retries=2, skip_randomize=True, do_export=False)
+    assert calls == ['interrupt']
+    assert results[0]['interrupted'] and not results[0]['task_success']
+
+
+def test_task_without_geometry_detector_uses_motion_completion(monkeypatch, tmp_path):
+    monkeypatch.setattr(auto_collect, '_resolve_task_ctx', lambda *a: {'cfg': NS(done_when={})})
+    monkeypatch.setattr(auto_collect, 'start_capture', lambda *a, **kw: (True, str(tmp_path)))
+    monkeypatch.setattr(auto_collect, 'run_orchestration', lambda *a, **kw: 0)
     monkeypatch.setattr(auto_collect, 'stop_capture', lambda:
                         (True, {'frames_saved': 5, 'stop_reason': 'manual'}))
     monkeypatch.setattr(auto_collect, 'trim_and_pack', lambda *a, **kw: {})
-    calls = []
-    monkeypatch.setattr(auto_collect, 'recover_home', lambda *a, **kw: calls.append(kw) or 0)
-    result = auto_collect.run_round(robot_key='any', task_key='any',
-                                    out_dir=str(tmp_path), skip_randomize=True)
-    assert len(calls) == 1
-    assert not result.get('requires_scene_reset')
+    result = auto_collect.run_round(robot_key='custom_robot', task_key='custom_task', skip_randomize=True)
+    assert result['task_success'] and result['motion_completed']
 
 
 def test_foreground_motion_log_preserves_output_and_exit_code(monkeypatch, tmp_path, capsys):

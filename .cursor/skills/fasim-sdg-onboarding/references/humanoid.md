@@ -30,7 +30,7 @@ env -u PYTHONPATH uv run --locked python -m g1_policy_deployment.policies.unitre
 
 飞书后续记录修复了 physics-view 重建时的重附着、观测中手臂运动干扰和手动 Stop 后锁定，均需核对实际工作区代码。不能复制早期“尚未修”的段落当现状。
 
-旧 `align_segments` 和 interface 超时实验已回退；当前独立实现为 composer 可选反馈插入。G1 项目在孔口上方 1 cm 检查，至多两次残差修正（gain=0.45），一次下探后验收到位才松爪。资产 resetOnStop 已统一；interface 按 TF 边判时间回退。它不是控制周期级 world 保持，站立晃动仍存在。G1 任务失败保存后停止批次，不自动 HOME；恢复 room 初态后再继续。其他任务默认恢复行为不变。
+旧 `align_segments` 和 interface 超时实验已回退；当前独立实现为 composer 可选反馈插入。G1 项目在孔口上方 1 cm 检查，至多两次残差修正（gain=0.45），G1 的 feedback_failure=continue_nominal 在反馈纠偏失败时仍执行剩余下探、松爪与回撤。资产 resetOnStop 已统一；interface 按 TF 边判时间回退。它不是控制周期级 world 保持，站立晃动仍存在。HOME 由编排文件执行；任务失败只标注，不停止批次。站立 runner 保持运行，不因单轮失败主动退出。
 
 G1 已验证到编排／采集；不能把 G1D 的 ACT 成功记录套给它。训练和部署必须保持站立策略、机体漂移及坐标语义一致。
 

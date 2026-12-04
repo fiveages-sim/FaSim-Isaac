@@ -220,3 +220,11 @@ motion:
   workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D
   robot: unitree_g1d
   task: pick_tube_full
+
+# 回放独立覆盖：与此任务编排的初始控制模式对齐。
+# 不是再次执行编排；动作目标来自选定 episode。
+replay:
+  reset_objects: true
+  ee:
+    mode_topic: mode_command
+    mode_commands: [BASE_LOCK, LEFT_ARM_ENABLE, RIGHT_ARM_ENABLE]

@@ -75,45 +75,70 @@ def _load_session_json(session: Path) -> dict[str, Any]:
         return {}
 
 
-def is_failed_session(session: Path) -> bool:
-    """这个目录是不是「采集失败/数据损坏的空壳」？
+def camera_shapes(session: Path) -> dict[str, tuple[int, int]]:
+    """Validate first/middle/last RGB frames against recorded per-camera sizes.
 
-    排除三类（都会让批量合并失败或污染数据集）：
-      1. 有 ``.capture_failed.json`` 标记（采集没起来）
-      2. ``frames/`` 里一帧都没有（0 帧）
-      3. **三路相机分辨率不一致或缺失** —— 实测过的病症：
-         - run_26/31: 三路都报 0x0（相机没真正出图）
-         - run_34/45: wrist_left 变成 720x1280（render product 串了，
-           head 的尺寸给了 wrist）
-         这类数据塞进 LeRobot 会直接抛 "Feature mismatch" 并把整个
-         导出中断（实测 43 条导出在第 33 个 episode 崩掉）。
+    Returns {camera: (height, width)}. Different cameras may have different
+    sizes; each camera must match its own session metadata. Legacy sessions
+    without camera metadata use the first frame as their reference. Export's
+    worker additionally validates every frame before writing it.
     """
+    import numpy as np
+
+    session = Path(session)
+    frames = sorted((session / "frames").glob("frame_*.npz"))
+    if not frames:
+        raise ValueError(f"{session}: 没有原始帧")
+    meta = _load_session_json(session)
+    expected: dict[str, tuple[int, int]] = {}
+    cameras = meta.get("cameras") or []
+    if not isinstance(cameras, list):
+        raise ValueError(f"{session}: cameras 元数据不是列表")
+    for camera in cameras:
+        if not isinstance(camera, dict):
+            raise ValueError(f"{session}: 无效相机元数据 {camera!r}")
+        name = camera.get("name")
+        size = camera.get("size") or camera.get("resolution")
+        if (not isinstance(name, str) or not name or name in expected
+                or not isinstance(size, (list, tuple)) or len(size) != 2
+                or any(type(v) is not int or v <= 0 for v in size)):
+            raise ValueError(f"{session}: 无效相机名称或尺寸 {camera!r}")
+        expected[name] = (size[1], size[0])  # metadata uses (width, height)
+
+    for index in sorted({0, len(frames) // 2, len(frames) - 1}):
+        path = frames[index]
+        with np.load(path, allow_pickle=False) as z:
+            actual = {}
+            for key in z.files:
+                if not key.endswith("_rgb"):
+                    continue
+                a = z[key]
+                if (a.ndim not in (2, 3) or min(a.shape[:2]) <= 0
+                        or (a.ndim == 3 and a.shape[2] not in (3, 4))):
+                    raise ValueError(f"{path}: {key} 无效图像形状 {a.shape}")
+                actual[key[:-4]] = tuple(a.shape[:2])
+        if index == 0 and not cameras:
+            expected = actual
+            if not expected and "camera" in (meta.get("what") or []):
+                raise ValueError(f"{path}: 声明采集相机但没有 RGB 字段")
+        if actual != expected:
+            raise ValueError(f"{path}: 相机尺寸/字段不符，期望 {expected}，实际 {actual}")
+    return expected
+
+
+def is_failed_session(session: Path) -> bool:
+    """Reject failed/empty sessions and sampled images inconsistent with metadata.
+
+    This is data integrity, not task success. Single-camera, mixed-resolution
+    and state-only sessions are valid; no robot-specific camera names are used.
+    """
+    session = Path(session)
     if (session / ".capture_failed.json").is_file():
         return True
-    fd = session / "frames"
-    if not fd.is_dir():
+    try:
+        camera_shapes(session)
+    except Exception:  # unreadable/corrupt NPZ or invalid metadata
         return True
-    frames = sorted(fd.glob("frame_*.npz"))
-    if not frames:
-        return True
-    # 抽查第 1 帧与中间帧的分辨率（避免逐帧读太慢）
-    for f in (frames[0], frames[len(frames) // 2]):
-        try:
-            import numpy as np
-
-            with np.load(f, allow_pickle=False) as z:
-                shapes = {k: tuple(z[k].shape[:2]) for k in
-                          ("head_rgb", "wrist_left_rgb", "wrist_right_rgb")
-                          if k in z.files}
-            if len(shapes) < 3:
-                return True                      # 缺相机字段
-            if len(set(shapes.values())) != 1:
-                return True                      # 分辨率不一致
-            h, w = next(iter(shapes.values()))
-            if h <= 0 or w <= 0:
-                return True                      # 0x0
-        except Exception:  # noqa: BLE001
-            return True
     return False
 
 

@@ -36,6 +36,22 @@ def _img(a) -> np.ndarray | None:
     return np.ascontiguousarray(arr)
 
 
+def _camera_images(z, cams: list[str], features: dict) -> dict:
+    actual = {key[:-4] for key in z.files if key.endswith("_rgb")}
+    if actual != set(cams):
+        raise ValueError(f"相机字段不符：期望 {sorted(cams)}，实际 {sorted(actual)}")
+    images = {}
+    for camera in cams:
+        key = f"observation.images.{camera}"
+        im = _img(z[f"{camera}_rgb"])
+        expected = tuple(features[key]["shape"])
+        if im is None or im.shape != expected:
+            raise ValueError(f"{camera} 图像尺寸不符：期望 {expected}，"
+                             f"实际 {None if im is None else im.shape}")
+        images[key] = im
+    return images
+
+
 def _quat_delta(q_from: np.ndarray, q_to: np.ndarray) -> np.ndarray:
     """两四元数之间的**增量**（xyzw），满足 q_to ≈ q_from ⊗ delta。
 
@@ -121,7 +137,6 @@ def main(req_path: str) -> int:
     n_ok = 0
     n_missing_cmd = 0
     n_episodes = 0
-    n_skipped_ep = 0
     # ``episodes``: [[frame_path, ...], ...] —— 每个子列表 = 一个 episode。
     # 兼容旧的单 episode 请求（只有 ``frames`` 扁平列表 → 包成一层）。
     episodes = req.get("episodes")
@@ -253,12 +268,7 @@ def main(req_path: str) -> int:
                             frame["observation.ee_cmd"] = np.asarray(eec, dtype=np.float32)
 
                     # ---- 图像 ----
-                    for c in cams:
-                        rk = f"{c}_rgb"
-                        if rk in keys:
-                            im = _img(z[rk])
-                            if im is not None:
-                                frame[f"observation.images.{c}"] = im
+                    frame.update(_camera_images(z, cams, clean))
 
                     # ---- 交互物体位姿（pos3 + quat4）----
                     for lab in (req.get("obj_labels") or []):
@@ -275,43 +285,23 @@ def main(req_path: str) -> int:
                 ep_ok += 1
                 done_frames += 1
             except Exception as exc:  # noqa: BLE001
-                _log(f"WARN ep{ep_i} 第 {i} 帧失败: {exc}")
+                # Dropping a frame silently changes the fixed-fps action timeline.
+                raise RuntimeError(f"导出中止：episode {ep_i} 第 {i} 帧 {fp}: {exc}") from exc
             if (i + 1) % 100 == 0:
                 _log(f"  已写入 {ep_ok}/{len(ep_frames)} 帧（ep{ep_i}）")
 
         if ep_ok == 0:
-            # 整个 episode 一帧都没写成功（比如相机分辨率不一致导致每帧都
-            # Feature mismatch）。**跳过它**而不是调 save_episode —— 后者会抛
-            # "You must add one or several frames before calling add_episode"
-            # 把整个导出中断（实测 43 条在第 33 个 episode 崩掉，前 32 条
-            # 的数据虽然写进磁盘但 meta 没 finalize，等于白导）。
-            _log(f"WARN 跳过 episode {ep_i}（0 帧写入成功）—— "
-                 f"该会话数据不可用，见上方 WARN")
-            n_skipped_ep += 1
-            continue
+            raise ValueError(f"导出中止：episode {ep_i} 没有帧")
         _log(f"保存 episode {ep_i}（{ep_ok} 帧）…")
         try:
             ds.save_episode()
             n_episodes += 1
         except Exception as exc:  # noqa: BLE001
-            # 保存失败必须清空缓冲，否则残留的帧会串到下一个 episode，
-            # 造成更难查的错位。
-            _log(f"WARN 保存 episode {ep_i} 失败，跳过: {exc}")
-            n_skipped_ep += 1
-            try:
-                ds.clear_episode_buffer()
-            except Exception:  # noqa: BLE001
-                pass
+            raise RuntimeError(f"保存 episode {ep_i} 失败，导出中止: {exc}") from exc
 
-    try:
+    if hasattr(ds, "finalize"):
         ds.finalize()  # v3 有 finalize（聚合 stats/视频元信息）；旧版没有
-    except Exception:  # noqa: BLE001
-        pass
-    _log(f"完成: {out}  ({n_ok} 帧 / {n_episodes} episode 保存成功"
-         + (f"，{n_skipped_ep} 个跳过" if n_skipped_ep else "") + ")")
-    if n_skipped_ep:
-        _log(f"  WARN 有 {n_skipped_ep} 个 episode 因数据问题被跳过 —— "
-             f"检查对应的采集会话（相机分辨率不一致 / 缺图像字段）")
+    _log(f"完成: {out}  ({n_ok} 帧 / {n_episodes} episode 保存成功)")
     if asp != "absolute":
         _log(f"  action 语义: {asp}")
         if n_missing_cmd:

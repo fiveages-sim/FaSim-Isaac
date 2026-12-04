@@ -78,6 +78,7 @@ randomize:
 #   ① xy 水平距离 < xy_tol_m      ② dz <= dz_inside_mm      ③ tilt < max_tilt_deg
 # 三条同时连续 N 帧才算完成。
 done_when:
+  evaluate_on_stop: true                # 完整编排结束后，用末尾连续帧判定
   object: test_tube
   rack: test_tube_rack
   hole_offset: [-0.021, -0.010, 0.110]   # hole_3 在 rack 局部系（资产常量）
@@ -96,12 +97,13 @@ done_when:
 #   头部 d435_link/head_camera —— G1_Body 的 Sensor=sensors 变体提供
 #   手腕 dex1_{left,right}_camera —— Dex1 的 Sensor=camera 变体提供
 #
-# 实测确认（2026-11-19）：三路话题 /head_camera/rgb、/left_hand_camera/rgb、
-# /right_hand_camera/rgb 均在 46~50Hz 发布。
+# G1 新训练使用头部 16:9、腕部 4:3；与 G1 的 Camera=enable 发布尺寸一致。
+# act_train 不设置全局 width/height，分别使用下面各相机的 resolution。
+# 修改尺寸后使用新批次，不向旧的三路 640x480 批次追加数据。
 cameras:
   - name: head
     prim: /World/G1/G1_Body/torso_link/d435_link/head_camera
-    resolution: [640, 480]
+    resolution: [1280, 720]
     annotators: [rgb, camera_params]
     depth: true
 
@@ -134,20 +136,20 @@ record:
   max_frames: 2000
 
 # ---------------------------------------------------------------------------
-# 采集预设 —— 保证多批次数据格式对齐
+# 采集预设 —— 同一训练批次内保持参数一致
 # ---------------------------------------------------------------------------
-# 故意与 G1D 用**同一组名字与参数**：两台机器人采集的数据要能对齐比较，
-# 任何参数差异都会让 capture_profile 的门禁拦下合并。
+# 预设按机器人/任务独立定义；G1 的头部尺寸与 G1D 旧训练配置不同。
+# 不用全局尺寸覆盖来强制三路相机同尺寸。
 capture_presets:
-  # ACT 训练主力：20fps、原分辨率 640x480、全字段
+  # ACT 训练主力：20fps，头部 1280x720、双腕 640x480，全字段
   act_train:
-    desc: "ACT 训练（20fps / 640x480 / camera+joint+ee+object）"
+    desc: "G1 ACT（20fps / 头部1280x720、双腕640x480 / 全字段）"
     what: [camera, joint, ee, object]
     camera: all
     target_fps: 20
     depth: true
 
-  # 高分辨率
+  # 全局尺寸实验预设；会覆盖三路尺寸，不用于上述 G1 ACT 主线。
   act_hires:
     desc: "ACT 高分辨率（15fps / 1280x720）"
     what: [camera, joint, ee, object]
@@ -169,8 +171,15 @@ capture_presets:
 
 # Motion tasks belong to the USD project; paths are FaSim repository-relative.
 motion:
-  # 失败时可能仍夹着物体；自由站立机器人不直接从孔口 HOME，也不连跑下一轮。
-  failure_recovery: stop
+  # 动作和 HOME 均由编排执行；任务失败只影响标签和训练导出。
   workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1
   robot: unitree_g1
   task: pick_tube_full
+
+# 回放独立覆盖：与此任务编排的初始控制模式对齐。
+# 不是再次执行编排；动作目标来自选定 episode。
+replay:
+  reset_objects: true
+  ee:
+    # G1 的双臂控制器使用 FSM；不订阅 G1D WBC 的 mode_command。
+    mode_commands: []

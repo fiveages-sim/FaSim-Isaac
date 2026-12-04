@@ -747,9 +747,9 @@ def cmd_auto(args: argparse.Namespace) -> int:
         tail_sec=float(getattr(args, "tail", 1.5)),
         do_trim=not bool(getattr(args, "no_trim", False)),
         do_pack=not bool(getattr(args, "no_pack", False)),
-        stop_on_fail=not bool(getattr(args, "keep_going", False)),
+        stop_on_fail=bool(getattr(args, "stop_on_error", False)),
         skip_randomize=bool(getattr(args, "skip_randomize", False)),
-        retries=int(getattr(args, "retries", 1) or 0),
+        retries=int(getattr(args, "retries", 0) or 0),
         restart_hint_every=int(getattr(args, "restart_hint_every", 5) or 0),
         do_export=not bool(getattr(args, "no_export", False)),
         prune_keep=int(getattr(args, "keep_frames", 8)),
@@ -1329,6 +1329,32 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_raw_clean(args: argparse.Namespace) -> int:
+    """Verify retained LeRobot data before offering to remove source sessions."""
+    from fasim.replicator.sdg import archive
+    try:
+        plan = archive.prepare(args.batch, args.runs, args.dataset,
+                               lerobot_python=args.lerobot_python)
+        _log(f"验证通过：{', '.join(plan['selected'])}，可清理 {plan['bytes']/1024**3:.2f} GiB")
+        _log(f"保留 LeRobot：{plan['dataset']}；验证记录：{plan['receipt']}")
+        _log('将删除所选 raw/run_* 和 npz/run_*；保留会话元数据、动作日志、模型快照和删除记录。')
+        _log('这是训练数据归档，不是无损 RAW 备份：深度、相机内参等未导出字段会丢失；'
+             '删除后不能更换 action 格式或从关节指令重算 FK。')
+        _log('未逐值保留的 RAW 字段：' + ', '.join(plan['verification'].get('raw_only_fields', [])))
+        if not args.apply:
+            _log('仅验证，未删除。使用 --apply 才进入删除确认。')
+            return 0
+        if not args.yes and input('输入 DELETE 确认清理已验证的原始数据: ').strip() != 'DELETE':
+            _log('已取消，原始数据保留。')
+            return 0
+        result = archive.apply(plan)
+        _log(f"清理完成：{len(result['runs'])} 个会话，释放约 {result['bytes']/1024**3:.2f} GiB；LeRobot 未改动。")
+        return 0
+    except Exception as exc:
+        _log(f'ERROR 原始数据清理失败: {exc}')
+        return 1
+
+
 def cmd_export_check(args: argparse.Namespace) -> int:
     """校验导出的 LeRobot 数据集能否被官方 LeRobotDataset 正确加载。
 
@@ -1875,8 +1901,7 @@ def _filter_failed_sessions(sessions: list[Path]) -> list[Path]:
     """剔除采集失败/数据损坏的会话，并打印被剔除的清单。
 
     判据见 ``capture_profile.is_failed_session``：有失败标记 / 0 帧 /
-    三路相机分辨率不一致或缺失。这类数据塞进 LeRobot 会让导出中断
-    （实测 43 条在第 33 个 episode 因 wrist 分辨率 720x1280 崩掉）。
+    图像与会话声明的各相机尺寸或字段不符。允许不同相机使用不同尺寸。
     """
     from fasim.replicator.sdg import capture_profile as _cp
 
@@ -1886,7 +1911,7 @@ def _filter_failed_sessions(sessions: list[Path]) -> list[Path]:
     names = [s.name for s in failed]
     _log(f"跳过 {len(failed)} 个失败/损坏会话: "
          f"{names[:10]}{'…' if len(names) > 10 else ''}")
-    _log("  判据：有 .capture_failed.json / 0 帧 / 三路相机分辨率不一致或缺失")
+    _log("  判据：有 .capture_failed.json / 0 帧 / 相机图像与会话声明不符或损坏")
     return [s for s in sessions if s not in failed]
 
 
@@ -2203,18 +2228,30 @@ def cmd_live(args: argparse.Namespace) -> int:
         "loop": args.loop,
         "robot_key": args.robot,
         "task_key": args.task,
-        "pause_cm": bool(args.pause_cm),
-        "home_frames": int(args.home_frames),
-        "waist_gain": str(args.waist_gain),
+        "pause_cm": args.pause_cm,
+        "home_frames": args.home_frames,
+        "waist_gain": args.waist_gain,
         "joint_api": str(args.joint_api),
-        "joint_src": str(args.joint_src),
-        "reset_objects": bool(args.reset_objects),
-        "restore_cm": bool(getattr(args, "restore_cm", False)),
+        "joint_src": args.joint_src,
+        "reset_objects": args.reset_objects,
+        "restore_cm": args.restore_cm,
     }
     if args.drive == "ee":
         req["left_topic"] = args.left_topic
         req["right_topic"] = args.right_topic
 
+    if args.check:
+        from fasim.replicator.sdg.live_replay import load_plan
+        from fasim.replicator.sdg.replay_profile import plan_summary
+        try:
+            options = {k: v for k, v in req.items() if k not in ("cmd", "episode", "loop", "waist_gain", "joint_api")}
+            _episode, plan = load_plan(ep, **options)
+            print(json.dumps(plan_summary(plan), ensure_ascii=False, indent=2))
+            _log("离线预检通过；没有连接 Isaac，也不代表在线轨迹验收通过。")
+            return 0
+        except Exception as exc:
+            _log(f"ERROR 回放预检失败: {exc}")
+            return 1
     resp = _request(req, timeout=30)
     if not resp.get("ok"):
         _log(f"ERROR {resp.get('error', '未知错误')}")
@@ -2239,12 +2276,14 @@ def cmd_live(args: argparse.Namespace) -> int:
                         _log("!" * 62)
                     else:
                         _log(f"WARN 回放状态查询失败: {st.get('error')}")
-                    break
+                    return 1
                 if not st.get("playing"):
                     lr = st.get("last_result") or {}
                     if lr:
                         _log("=" * 50)
-                        _log(f"回放结果: {lr.get('frames')} 帧")
+                        _log(f"回放结果: {lr.get('frames')} 帧，状态={lr.get('status', 'unknown')}")
+                        if lr.get("error"):
+                            _log(f"ERROR {lr['error']}")
                         if "max_err_mrad" in lr:
                             _log(f"  关节 max_err = {lr['max_err_mrad']} mrad")
                             _log(f"  关节 p95_err = {lr['p95_err_mrad']} mrad")
@@ -2252,22 +2291,25 @@ def cmd_live(args: argparse.Namespace) -> int:
                         jl = lr.get("joint_log")
                         if jl:
                             _log(f"  关节记录 = {jl}")
-                            _log("  → 算末端真值: sdg.sh fk "
-                                 f"{jl} --source {lr.get('source_episode', '<episode>')}")
+                            _log("  此记录仅含回放驱动的关节；完整模型 FK 可能还需要未驱动的腰/基座状态。")
                         per_j = lr.get("err_per_joint_mrad") or {}
                         if per_j:
                             top = list(per_j.items())[:4]
                             _log("  误差最大关节: " + "  ".join(f"{k}={v}mrad" for k, v in top))
                         _log(f"  每次 update = {lr.get('app_dt_ms', st.get('app_dt_ms'))} ms")
                         _log("=" * 50)
+                        if lr.get("report"):
+                            _log(f"配置与回放报告: {lr['report']}")
+                        return 0 if lr.get("ok") else (130 if lr.get("status")=="cancelled" else 1)
                     else:
-                        _log("回放已结束（Isaac 侧没留下统计，可能是异常退出）")
-                    break
+                        _log("ERROR 回放结束但无统计，不能确认执行完成")
+                        return 1
                 print(f"  {st['frame']}/{st['total']}  t={st['t']:.2f}s  "
                       f"({st.get('frames_done', 0)} 帧已播)", end="\r", flush=True)
         except KeyboardInterrupt:
             _log("请求停止…")
             _request({"cmd": "live_stop"}, timeout=10)
+            return 130
     else:
         _log("回放已在 Isaac 里开始（不阻塞）。进度: ./scripts/sdg.sh live-status")
     return 0
@@ -2476,15 +2518,26 @@ def build_parser():
     ac.add_argument("--skip-randomize", action="store_true",
                     help="不随机化（固定位姿，用于复现问题）")
     ac.add_argument("--keep-going", action="store_true",
-                    help="某轮失败后继续跑下一轮（默认中止）")
-    ac.add_argument("--retries", type=int, default=1,
-                    help="单轮失败重试次数（默认 1；长跑建议保留）")
+                    help="兼容旧参数：默认已继续到指定轮数")
+    ac.add_argument("--stop-on-error", action="store_true",
+                    help="基础设施故障后提前结束批次（任务失败仍继续）")
+    ac.add_argument("--retries", type=int, default=0,
+                    help="基础设施失败的额外重试次数（默认 0）")
     ac.add_argument("--restart-hint-every", type=int, default=5,
                     help="每 N 轮提醒重启 Isaac（RTF 会逐轮下降；0=关闭）")
     ac.add_argument("--dry-run", action="store_true",
                     help="只做预检，不真的开始")
     ac.add_argument("--json", action="store_true", help="最后打印 JSON 汇总")
     ac.set_defaults(func=cmd_auto)
+
+    clean = sub.add_parser('raw-clean', help='验证 LeRobot 后清理批次原始数据（默认只验证）')
+    clean.add_argument('--batch', required=True, help='批次目录')
+    clean.add_argument('--dataset', required=True, help='此批次 lerobot 下保留的数据集')
+    clean.add_argument('--runs', nargs='+', required=True, help='待清理的 run_编号，可多个')
+    clean.add_argument('--lerobot-python', default='', help='LeRobot 验证环境 Python')
+    clean.add_argument('--apply', action='store_true', help='验证通过后进入删除确认')
+    clean.add_argument('--yes', action='store_true', help='显式确认删除，需同时指定 --apply')
+    clean.set_defaults(func=cmd_raw_clean)
 
     sub.add_parser("status", help="查看采集进度").set_defaults(func=cmd_status)
     sub.add_parser("stop", help="结束采集").set_defaults(func=cmd_stop)
@@ -2607,64 +2660,32 @@ def build_parser():
     t.add_argument("-y", "--yes", action="store_true", help="批量时跳过确认")
     t.set_defaults(func=cmd_trim)
 
-    lv = sub.add_parser("live", help="在同一 Isaac 实例里回放 episode（不弹新窗口）")
+    lv = sub.add_parser("live", help="按 robot/task 配置在当前 Isaac 场景回放")
     lv.add_argument("episode")
-    lv.add_argument("--robot", default=_default_robot())
-    lv.add_argument("--task", default=_default_task(_default_robot()),
-                    help="任务配置 key（用于找 tracked_prims 复位物体）")
-    lv.add_argument("--drive", choices=("joints", "ee"), default="joints",
-                    help="joints=逐帧 drive 关节角（不需要 ROS）；"
-                    "ee=发末端位姿给运控 /left_target,/right_target")
-    lv.add_argument("--speed", type=float, default=1.0, help="倍速（ee 驱动时生效）")
+    lv.add_argument("--robot", default="", help="默认取 episode 记录的机器人")
+    lv.add_argument("--task", default="", help="默认取 episode 记录的任务")
+    lv.add_argument("--drive", choices=("joints", "ee"), default="joints")
+    lv.add_argument("--check", action="store_true", help="离线检查来源/配置/字段并打印计划，不连接仿真")
+    lv.add_argument("--speed", type=float, default=1.0, help="按录制仿真时间轴缩放，两种回放均生效")
     lv.add_argument("--start", type=int, default=0)
     lv.add_argument("--end", type=int, default=0, help="0=到末尾")
-    lv.add_argument("--loop", action="store_true", help="循环播放")
-    lv.add_argument("--left-topic", default="/left_target")
-    lv.add_argument("--right-topic", default="/right_target")
-    lv.add_argument("--wait", action="store_true", help="阻塞等待回放结束")
-    lv.add_argument(
-        "--no-pause-cm", dest="pause_cm", action="store_false", default=True,
-        help="不回放时暂停运控控制器。默认会暂停（否则运控会覆盖关节目标，"
-        "导致动作时快时慢、关节偏几厘米）",
-    )
-    lv.add_argument(
-        "--home-frames", type=int, default=60,
-        help="归位过渡帧数（从当前姿态平滑过渡到第 0 帧，默认 60；"
-        "0=不归位，直接从当前姿态跳到第 0 帧，可能把物体撞飞）",
-    )
-    lv.add_argument(
-        "--waist-gain", default="usd",
-        help="腰部（LZ_mt/LZ_it/waist_pitch）的 drive gain。"
-        "usd=用资产原值 60000/6000（默认，腰部和手臂物理特性不同）；"
-        "same=和手臂一样用 100000/10000；"
-        "或自定义 K,D[,maxForce] 如 60000,6000,5000",
-    )
-    lv.add_argument(
-        "--joint-api", choices=("target", "teleport"), default="target",
-        help="驱动关节的方式。target=set_dof_position_targets（走 drive，"
-        "物理正确但有静差）；teleport=set_dof_positions（瞬移，无静差、"
-        "逐帧精确，但破坏接触）。用它对比可判断是数据问题还是驱动跟不上",
-    )
-    lv.add_argument(
-        "--joint-src", choices=("cmd", "actual"), default="cmd",
-        help="用哪套关节角当回放驱动目标。cmd（默认）=采集时下发给 drive 的"
-        "目标 joint_pos_cmd —— 与编排一致，末端不会多偏；actual=实测 "
-        "joint_pos，会多叠一次稳态误差（手臂前伸时稳定偏下 2-3cm），"
-        "仅用于对照复现问题",
-    )
-    lv.add_argument(
-        "--restore-cm", dest="restore_cm", action="store_true", default=False,
-        help="回放结束后把控制权交还运控，并把关节复位到回放前姿态。"
-        "默认**不做**（停在最后一帧）—— 交还时运控重新激活会猛拉关节"
-        "（机器人抽一下），偶尔还会搞坏控制器状态机。"
-        "正常流程是回放完直接关仿真，所以默认关掉。",
-    )
-    lv.add_argument(
-        "--no-reset-objects", dest="reset_objects", action="store_false",
-        default=True,
-        help="不回放前把交互物体复位到 episode 起点。默认会复位"
-        "（否则物体停在上次跑完的位置，手会抓空）",
-    )
+    lv.add_argument("--loop", action="store_true", help="每轮重新归位、复位物体并重置时间轴")
+    lv.add_argument("--left-topic", default=None, help="显式覆盖配置的左末端连续 Pose 话题")
+    lv.add_argument("--right-topic", default=None, help="显式覆盖配置的右末端连续 Pose 话题")
+    lv.add_argument("--wait", action="store_true", help="等待完成，准备/执行错误返回非零")
+    lv.add_argument("--no-pause-cm", dest="pause_cm", action="store_false", default=None,
+                    help="诊断用：跳过配置的控制器让出；须自行确保没有其他控制器争抢")
+    lv.add_argument("--home-frames", type=int, default=None,
+                    help="兼容参数：按 frames/60 秒覆盖 replay.homing_seconds，默认用配置")
+    lv.add_argument("--waist-gain", default=None, help=argparse.SUPPRESS)
+    lv.add_argument("--joint-api", choices=("target", "teleport"), default="target",
+                    help="target=物理 drive（默认）；teleport=仅用于诊断，不复现接触物理")
+    lv.add_argument("--joint-src", choices=("cmd", "actual"), default=None,
+                    help="默认按配置 cmd；actual 仅对照诊断，不自动回退")
+    lv.add_argument("--restore-cm", dest="restore_cm", action="store_true", default=None,
+                    help="完整关节回放后异步恢复本次让出的控制器，不复位全身；接管需在线验证")
+    lv.add_argument("--no-reset-objects", dest="reset_objects", action="store_false", default=None,
+                    help="覆盖任务配置，跳过录制 start 帧的物体复位")
     lv.set_defaults(func=cmd_live)
 
     sub.add_parser("live-status", help="回放进度").set_defaults(func=cmd_live_status)

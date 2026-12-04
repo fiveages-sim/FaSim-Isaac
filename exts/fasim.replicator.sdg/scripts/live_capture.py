@@ -455,6 +455,7 @@ def arm_capture(
     record_ee: bool = True,
     record_objects: bool = True,
     preset: str = "",
+    evaluate_on_stop: bool = False,
 ) -> dict | None:
     """挂载采集器并立即返回（非阻塞）。
 
@@ -472,6 +473,7 @@ def arm_capture(
         name: 会话子目录名；留空用时间戳。
         record_ee: 记录左右末端位姿（tcp，world 系），来自 robot.yaml 的 ee_prims。
         record_objects: 记录 tracked_prims 里的物体位姿（试管/架子等）。
+        evaluate_on_stop: 结束采集时才判定末尾连续帧；auto 强制开启。
         preset: 采集预设名（任务配置 ``capture_presets`` 下的 key）。只用于
             记录到 session.json，便于回溯「这批数据用哪个预设采的」；
             参数本身已由 CLI 解析好再传进来。
@@ -769,7 +771,9 @@ def arm_capture(
     # 静默不触发会比报错难查得多（表现为"跑完了但永远不判完成"），
     # 所以这里显式检查并 WARN。
     done_checker = None
-    done_cfg = getattr(task, "done_when", None) or {}
+    done_cfg = dict(getattr(task, "done_when", None) or {})
+    if done_cfg and evaluate_on_stop:
+        done_cfg.update(evaluate_on_stop=True, stop_on_complete=False)
     if done_cfg:
         from fasim.replicator.sdg import completion as _completion
 
@@ -1304,6 +1308,15 @@ def stop_capture() -> dict:
                 _log(f"WARN annotator detach 失败（{cam.get('name')}/{key}）: {exc}")
 
     out = _S["out"]
+    checker = _S.get("done_checker")
+    completion_error = None
+    if checker is not None and checker.evaluate_on_stop:
+        try:
+            _S["done_info"] = checker.finalize()
+        except Exception as exc:
+            _S["done_info"] = None
+            completion_error = str(exc)
+            _log(f"WARN 最终判定失败（仍保存数据）: {exc}")
     info = {
         "out": str(out),
         # 机器人/任务 key —— 下游（pack/fk）靠它找 configs/<robot>/robot.yaml，
@@ -1342,6 +1355,7 @@ def stop_capture() -> dict:
         #   (无该字段)      → 老数据，未做检测
         "stop_reason": _stop_reason(),
         "done": _S.get("done_info"),
+        "completion_error": completion_error,
         "done_checker": (
             _S["done_checker"].status()
             if _S.get("done_checker") is not None else None

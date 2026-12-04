@@ -96,6 +96,7 @@ def load_robot_config(robot_key: str, config_root: Path | None = None) -> RobotS
             },
             gripper_joints=tuple(str(j) for j in (raw.get("gripper_joints") or ())),
             expected_dof_count=raw.get("expected_dof_count"),
+            replay=dict(raw.get("replay") or {}),
         )
     except KeyError as exc:
         raise SdgConfigError(f"{robot_key}/robot.yaml missing required key {exc}") from exc
@@ -190,6 +191,7 @@ def load_task_config(
         return TaskSpec(
             task_key=str(raw.get("task_key") or task_key),
             scene_usda=scene,
+            replay=dict(raw.get("replay") or {}),
             motion=dict(raw.get("motion") or {}),
             tracked_prims={str(k): str(v) for k, v in (raw.get("tracked_prims") or {}).items()},
             cameras=tuple(_parse_camera(c) for c in (raw.get("cameras") or ())),
