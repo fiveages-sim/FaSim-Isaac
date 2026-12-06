@@ -85,6 +85,11 @@ W2 实测提示：`ROS=fiveages` 内部运控 active 不保证同时提供 `/get
 
 W2 当前 WBC 退出 OCS2 会恢复默认全身模式。任务在进入 OCS2 后显式设置并确认身体、底盘、双臂模式；退出回 HOLD 后的默认身体状态不能用于反推任务中模式未生效。只需初始化验收时，可复用项目 control_check YAML，经 SDG 启动器运行 HOME/模式切换并返回 HOLD，不把它的成功当作完整抓放通过。用户暂停随机化时，正式任务 randomize 留空，历史采样片段不自动合并。
 
+Approach 残差大时，先对齐编排日志、`/fsm_state` 和控制器安全日志的时间线，检查是否先自碰撞保护退出 OCS2、后报到达超时。对于使用 `last_sent_joint_positions_` 的碰撞检查，需用冻结的 planning URDF 同时复算原始 `joint_pos_cmd` 与 `joint_pos`，仅看实测关节可能漏掉触发点。固定布局重跑可达不代表过渡路径稳定；保持保护和成功阈值，优先以项目 YAML 的安全准备姿态/过渡点分离大转腕和跨身平移，再测采集负载。W2 实例与证据见仓库 `docs/W2_RUN051_DIAGNOSIS_20261206.md`；其关节值不是其他机型的通用参数。
+
+固定失败布局复现可先手动 `randomize --seed ... --episode ... --data-dir ...`，再 `auto --skip-randomize`；这种方式不会自动把外部layout写入每轮会话。单独保存实际应用的manifest及来源/会话映射，并核对首帧物体和静态目标；不能事后把重采样结果冒充当时的布局记录。
+
+
 ### 场景摆位与控制器世界原点
 
 移动/旋转机器人资产后，必须同时比较 USD 刚体实测世界位姿、控制器 current_pose 及 TF world/odom；同叫 world 不代表同一个原点。W2 前移50 mm后发现固定50 mm差，项目通过无物理属性的 `motion_world_origin` 表达控制器 odom 原点，编排 runtime 的 base_link_entity_path 指向这个固定参考、frame_id=odom，再由 motion_frame_id=world 走已有 TF。真实机器人 base_prim/articulation 仍指向物理 base_link。参考应从实测/控制器初始化语义推导，不可把动态底座的某次采样随意当固定原点。世界偏移不要写成 object_position_offset（该字段是物体局部系，会随物体转动）。细节及适用边界见仓库 `docs/SDG_RANDOMIZATION_V2.md` 的前移修正记录。
