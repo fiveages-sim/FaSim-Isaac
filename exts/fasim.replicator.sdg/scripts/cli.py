@@ -1354,6 +1354,7 @@ def cmd_export(args: argparse.Namespace) -> int:
             overwrite=bool(args.overwrite),
             lerobot_python=args.lerobot_python or None,
             action_space=getattr(args, "action_space", "absolute") or "absolute",
+            export_config=getattr(args, "export_config", "") or None,
         )
     except Exception as exc:  # noqa: BLE001
         _log(f"ERROR {exc}")
@@ -2623,6 +2624,8 @@ def build_parser():
              " / ee_absolute_gripper=同上 14 维 + 左右夹爪开关量 2 维"
              "（0=闭合 1=张开，对齐运控 target_command；训练用这个才能抓东西）",
     )
+    ex.add_argument("--export-config", default="",
+                    help="显式导出语义 YAML；用于旧数据补充夹爪端点/静态坐标系，不能覆盖冲突的采集快照")
     ex.set_defaults(func=cmd_export)
 
     exc = sub.add_parser(

@@ -72,6 +72,7 @@ class TaskSpec:
     tracked_prims: dict[str, str] = field(default_factory=dict)
     # Non-physical scene references, fixed for the duration of each episode.
     static_prims: dict[str, str] = field(default_factory=dict)
+    export_config: dict[str, Any] = field(default_factory=dict)
     cameras: tuple[CameraSpec, ...] = ()
     output_dir: Path = Path(".")
     capture_fps: int = 30

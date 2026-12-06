@@ -63,7 +63,7 @@ RUN_ROS2_WS="${HOME}/ros2_ws"
 RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 ```
 
-这是参考采集启动组合。Kit 名称、资产 `Physics` 变体和实际求解器需一起检查，不要仅凭 `newton` 字样强制改资产变体。由 FaSim `run.sh` 依次 source underlay/运控 workspace；不要绕过其 ROS 动态库处理直接照搬系统终端环境。
+这是参考采集启动组合，但 `newton-physx` 预设不会切换求解器。**启动完成 → 在 Isaac 内切到 PhysX 并读回确认 → 打开任务 USDA → Play/内部运控就绪 → SDG 采集**；每次重启同样执行。当前 SDG 按 PhysX 的刚体/tensor 功能验收。可在 Isaac 内调用 `SimulationManager.switch_physics_engine("physx")`，再检查 `get_active_physics_engine()=="physx"`；不得在普通系统 Python 中调用。Kit 名称、资产 `Physics` 变体和实际求解器需一起检查，不要仅凭 `newton` 字样强制改资产变体。由 FaSim `run.sh` 依次 source underlay/运控 workspace；不要绕过其 ROS 动态库处理直接照搬系统终端环境。
 
 ### lerobot_ros2
 

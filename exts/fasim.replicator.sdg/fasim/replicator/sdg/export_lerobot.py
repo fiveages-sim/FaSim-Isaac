@@ -159,9 +159,12 @@ GRIPPER_SWITCH_NAMES = ("left_gripper.pos", "right_gripper.pos")
 
 
 def _gripper_switch_series(
-    ep_npz: Path, n_frames: int
+    ep_npz: Path, n_frames: int, config: dict | None = None
 ) -> list[tuple[float, float]]:
     """从 ``episode.npz`` 的 ``joint_pos_cmd`` 推出每帧的夹爪**开合开关量**。
+
+    显式 config 提供端点时优先使用 export_contract；下文为旧任务兼容推断。
+    新夹爪不能假定初始位是独立 idle，见 docs/SDG_EXPORT_CONTRACT.md。
 
     为什么是开关量而不是关节位置
     ----------------------------
@@ -221,6 +224,9 @@ def _gripper_switch_series(
         keys = set(z.files)
         jn = [str(n) for n in z["joint_names"]] if "joint_names" in keys else []
         q = z["joint_pos_cmd"] if "joint_pos_cmd" in keys else None
+    if config is not None:
+        from .export_contract import gripper_switches
+        return gripper_switches(jn, q, n_frames, config)
     if q is None or not jn:
         # 没有指令列 → 不敢猜，全部按张开处理（至少不会误夹）
         return [(1.0, 1.0)] * n_frames
@@ -314,7 +320,7 @@ def _gripper_switch_series(
 
 
 def _load_ee_actions(
-    ep_npz: Path, n_frames: int, with_gripper: bool = False
+    ep_npz: Path, n_frames: int, with_gripper: bool = False, export_config: dict | None = None
 ) -> list[list[float]]:
     """从 episode.npz 读末端**绝对**位姿作为 action（可选带夹爪开关量）。
 
@@ -355,7 +361,11 @@ def _load_ee_actions(
              f"frames 有 {n_frames} 帧 —— 按 {min(n, n_frames)} 对齐")
         n = min(n, n_frames)
 
-    grip = _gripper_switch_series(ep_npz, n) if with_gripper else None
+    from .export_contract import transform_pose, validate
+    contract = validate(export_config)
+    lp, lq = transform_pose(lp, lq, contract)
+    rp, rq = transform_pose(rp, rq, contract)
+    grip = _gripper_switch_series(ep_npz, n, contract.get("grippers")) if with_gripper else None
 
     for i in range(n):
         # 转成 Python float —— numpy.float32 不能直接 JSON 序列化。
@@ -396,6 +406,7 @@ def export_session(
     overwrite: bool = False,
     lerobot_python: str | Path | None = None,
     action_space: str = "absolute",
+    export_config: dict | str | Path | None = None,
 ) -> dict:
     """把一个采集会话导出成 LeRobot 数据集。
 
@@ -471,6 +482,14 @@ def export_session(
     if not episodes_frames:
         raise ValueError("所有会话都没有帧")
 
+    from .export_contract import select_contracts
+    if isinstance(export_config, (str, Path)):
+        import yaml
+        export_config = yaml.safe_load(Path(export_config).read_text())
+    contracts = select_contracts(metas, export_config)
+    if str(action_space).lower() == "ee_delta" and any(c.get("pose_frame") for c in contracts):
+        raise ValueError("Configured pose_frame is supported for absolute EE actions, not ee_delta")
+
     from .capture_profile import camera_shapes
 
     image_shapes = camera_shapes(used_sessions[0])
@@ -491,14 +510,14 @@ def export_session(
     ee_actions: list[list[list[float]]] | None = None
     if asp_pre in ("ee_absolute", "ee_absolute_gripper"):
         ee_actions = []
-        for s, fs in zip(used_sessions, episodes_frames):
+        for s, fs, contract in zip(used_sessions, episodes_frames, contracts):
             ep_npz = s / "episode.npz"
             if not ep_npz.is_file():
                 raise ValueError(
                     f"{s.name} 缺 episode.npz —— ee_absolute 需要 FK 反算的末端指令位姿。\n"
                     f"  先跑: sdg.sh pack {s}  （或对任务目录跑一次批量 pack）"
                 )
-            acts = _load_ee_actions(ep_npz, len(fs), with_gripper=want_grip)
+            acts = _load_ee_actions(ep_npz, len(fs), with_gripper=want_grip, export_config=contract)
             ee_actions.append(acts)
         bad = sum(1 for a in ee_actions for r in a if not any(r))
         if bad:
@@ -656,6 +675,7 @@ def export_session(
         "episodes": [[str(f) for f in ep] for ep in episodes_frames],
         # ee_absolute 专用：每个 episode 一组 14 维绝对位姿动作
         "ee_actions": ee_actions,
+        "export_contracts": contracts,
         "episode_names": [s.name for s in used_sessions],
         "cams": cams,
         "features": features,

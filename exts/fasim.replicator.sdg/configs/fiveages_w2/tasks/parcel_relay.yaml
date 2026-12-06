@@ -151,3 +151,20 @@ replay:
   ee:
     mode_topic: mode_command
     mode_commands: [ARMS_INDEPENDENT, BASE_LOCK, BODY_LOCK, HOME_JOINT_OFF, LEFT_ARM_ENABLE, RIGHT_ARM_ENABLE]
+
+# Opt-in export semantics; resolved and frozen in each session.json.
+export:
+  schema_version: 1
+  grippers:
+    left:
+      joint: left_gripper_joint
+      position_at_zero: 0.0
+      position_at_one: 0.038372
+    right:
+      joint: right_gripper_joint
+      position_at_zero: 0.0
+      position_at_one: 0.038372
+  pose_frame:
+    source: usd_world
+    target: world
+    reference_prim: /World/FiveAges_W2/motion_world_origin

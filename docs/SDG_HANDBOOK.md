@@ -190,6 +190,27 @@ RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 
 用 `./run.sh --help`、`./run.sh --list-kit-profiles` 核对当前分支参数。随后通过 `./run.sh` 启动，脚本负责 source 工作空间及处理 Isaac 的 ROS 动态库路径。不要绕过它另起一套外部控制器。`newton` 启动入口不等于必须把 USD 的 Physics 变体改成 MuJoCo；这里沿用已验证的 `newton-physx` 组合。
 
+**SDG 的实际物理后端必须是 PhysX（2026-12-06 补充）**。正确顺序是：
+
+1. `./run.sh` 选择 `newton` 启动入口和 `newton-physx` 预设，等待 Isaac 启动完成。
+2. **先在 Isaac 内切换实际 Physics Engine 为 PhysX，并确认切换完成。**
+3. 再打开项目的 env USDA，例如 W2 的 `env/W2/room.usda`。
+4. 再 Play，等待内部控制器完成配置和激活，确认 active、clock/关节反馈正常；刚 Play 时短暂 unconfigured 不代表启动失败，应在有界等待后检查。
+5. 最后通过 SDG 检查基线并开始采集。
+
+`newton-physx` 只是 Kit 参数预设：关闭 CUDA graph 物理步进及异步/手动渲染节流，**不会调用求解器切换**。Newton app 默认可能自动激活 Newton；不能用预设名、资产含 Physx API、ROS 节点活跃或 SDG socket 就绪代替后端确认。当前 SDG 的刚体、tensor view、随机化及采集链路按 PhysX 验收，不能在 Newton 下直接沿用验收结论。
+
+需要脚本化时，使用 Isaac 内现有接口（须在应用中执行，不是在普通系统 Python 中运行）：
+
+```python
+from isaacsim.core.simulation_manager import SimulationManager
+assert SimulationManager.switch_physics_engine("physx")
+assert SimulationManager.get_active_physics_engine() == "physx"
+```
+
+以上必须发生在打开任务 USDA 和 Play 之前。无人值守每次重启也重复完整顺序；不能重启后直接 load/play。按每轮采集墙钟耗时及有效仿真速度监测性能，约5轮或明显变慢时在完成当前回合后重启，同一批次继续编号。任务失败或重启异常时停止、保留样本和日志，不为凑轮数现场改代码。若基线签名不匹配，先核对后端、场景及依赖，不能直接当作资产改动并覆盖旧快照。 本次20轮及重启实测见 [W2正式批采记录](W2_SDG_BATCH_20261206.md)。
+
+
 资产下载需要镜像时可用 `--asset-region china`；默认 `none` 保留已有环境与 Kit 配置。
 
 ### 2.3 lerobot_ros2 编排环境
@@ -613,7 +634,7 @@ env -u PYTHONPATH ./scripts/sdg.sh export-check \
 
 不要用 `--allow-mismatch` 掩盖批次不一致，也不要无意加 `--overwrite`。没有完整原始相机帧的旧包不能凭 `episode.npz` 还原三路视频。
 
-该 G1D 推理链路要求 `ee_absolute_gripper`：16 维双臂末端绝对位姿（位置及 xyzw 四元数）加左右夹爪开关量，0 为闭合、1 为张开。默认 `absolute` 是关节指令，不能拿来喂当前末端推理接口。换机器人后必须重新核对动作 frame、顺序和夹爪语义。
+该 G1D 推理链路要求 `ee_absolute_gripper`：16 维双臂末端绝对位姿（位置及 xyzw 四元数）加左右夹爪开关量，0 为闭合、1 为张开。默认 `absolute` 是关节指令，不能拿来喂当前末端推理接口。换机器人后必须重新核对动作 frame、顺序和夹爪语义。 W2在2026-12-06首次抽检发现旧夹爪导出推断不适用RG75：原始指令有开合，导出却全为张开；同时需要明确USD world到运控原点的转换。现已通过通用export配置修复，50轮数据通过重新导出与核验；详见[W2导出质检](W2_SDG_EXPORT_QA_20261206.md)。旧错误QA集不可训练，不能因采集成功就跳过动作语义验收。
 
 当前 `export-check` 支持 `--video-backend pyav`，默认也为 PyAV，与参考训练一致。本机默认 TorchCodec 曾因与 Torch 的二进制不兼容导致检查失败；这不代表视频文件损坏。
 
@@ -853,4 +874,9 @@ SDG 已保留逐帧基座反解的 FK 标签处理；被回退的 composer `alig
 
 新增 opt-in `schema_version: 2`，支持受限 prim 选择、带 footprint 的矩形区域采样、自由刚体/普通 Xform、固定 seed/episode、preview、恢复基线和布局 manifest。完整可执行配置、实验命令与边界见 [SDG_RANDOMIZATION_V2.md](SDG_RANDOMIZATION_V2.md)。未指定版本仍走旧 axes/follow/place_on；G1/G1D 未迁移。新任务优先先用独立配置和数据目录验收，不自动覆盖正式 randomize。
 
-W2 布局应用在线通过；早期随机动作暴露可达范围/底盘偏移，前移50 mm并修正USD与控制器原点后，两个已知失败样本已完整通过。尚未验收整个随机域与连续批量，正式随机化保持关闭。物体合法采样、编排完成、任务成功和采训推闭环分别验收。静态目标框已进入 layout manifest，但回放/重渲染尚未消费此文件，不能仅因 RGB 能看到白框就宣称闭环完成。
+W2 布局应用在线通过；早期随机动作暴露可达范围/底盘偏移，前移50 mm并修正USD与控制器原点后，两个已知失败样本已完整通过。2026-12-06 已开启该任务随机化并完成 PhysX 下首20轮连续批量验收（见 W2_SDG_BATCH_20261206.md）；这不证明整个随机域都可达。物体合法采样、编排完成、任务成功和采训推闭环分别验收。静态目标框已进入 layout manifest，但回放/重渲染尚未消费此文件，不能仅因 RGB 能看到白框就宣称闭环完成。
+
+
+### 新机型导出：夹爪端点与运控坐标系
+
+SDG现支持可选任务级 `export.schema_version: 1`，显式配置夹爪0/1端点、固定运控坐标系；采集冻结配置，导出统一转换EE动作/观测和物体位姿。旧任务未配置时保持原行为。历史数据用 `sdg.sh export --export-config` 补充，禁止与已有快照冲突；操作、schema、回归范围见 [导出契约](SDG_EXPORT_CONTRACT.md)。W2第一次抽样发现的问题与修复验收见 [质检记录](W2_SDG_EXPORT_QA_20261206.md)。不要在推理侧重复减去已导出转换的偏移。

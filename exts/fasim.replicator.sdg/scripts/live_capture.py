@@ -764,6 +764,20 @@ def arm_capture(
             _mark_failed(f"Static reference capture invalid: {exc}")
             return None
 
+    # Freeze export semantics at capture start; raw data remains in USD world.
+    try:
+        from fasim.replicator.sdg.export_contract import resolve
+        def read_export_frame(prim):
+            from fasim.replicator.sdg.randomization_backend import IsaacLayoutBackend
+            backend = IsaacLayoutBackend()
+            backend.describe(prim, "frame")
+            rec = backend.read(prim, "xform")
+            return rec["pos"], rec["quat"]
+        export_config = resolve(getattr(task, "export_config", {}), read_export_frame)
+    except Exception as exc:
+        _mark_failed(f"Export contract invalid: {exc}")
+        return None
+
     what = []
     if cams:
         what.append("camera")
@@ -930,6 +944,7 @@ def arm_capture(
         # 供 _pump_socket 侧收尾与 status 查询读取。
         incomplete_frames_skipped=0,
         static_objects=static_objects,
+        export_config=export_config,
         done_checker=done_checker,
         done_info=None,
         done_at=None,
@@ -1221,6 +1236,7 @@ def arm_capture(
                 ],
                 "what": what,
                 "static_objects": static_objects,
+                "export_config": export_config,
                 "ee_offsets": {
                     s: [round(float(x), 6) for x in v]
                     for s, v in ee_offsets.items()
@@ -1395,6 +1411,7 @@ def stop_capture() -> dict:
         "ee_xform_control": sorted(_S.get("ee_prims", {}).keys()),
         "objects_captured": sorted(_S.get("obj_views", {}).keys()),
         "static_objects": _S.get("static_objects", {}),
+        "export_config": _S.get("export_config", {}),
         "code_stamp": _S.get("code_stamp", "unknown"),
         # ===== 任务完成检测（半自动数采）=====
         #

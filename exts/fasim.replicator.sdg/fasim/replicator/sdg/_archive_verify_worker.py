@@ -8,6 +8,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from fasim.replicator.sdg.export_lerobot import _load_ee_actions, _image_to_hwc_u8
 from fasim.replicator.sdg._lerobot_export_worker import _quat_delta
+from fasim.replicator.sdg.export_contract import transform_pose, validate, select_contracts
 
 
 def verify(request):
@@ -46,7 +47,10 @@ def verify(request):
         if len(frames) != source['frames'] or episodes[ep_i]['length'] != len(frames):
             raise ValueError(f'{session.name}: 缺失原始帧或 episode 长度不符')
         frame_lists.append(frames)
-        ee = (_load_ee_actions(session/'episode.npz', len(frames), asp.endswith('_gripper'))
+        contracts = info.get('sdg_export', {}).get('contracts')
+        contract = validate(contracts[ep_i]) if contracts else {}
+        select_contracts([json.loads((session/'session.json').read_text())], contract)
+        ee = (_load_ee_actions(session/'episode.npz', len(frames), asp.endswith('_gripper'), contract)
               if asp.startswith('ee_absolute') else None)
         if ee is not None and len(ee) != len(frames):
             raise ValueError('FK 指令帧数不完整')
@@ -82,13 +86,21 @@ def verify(request):
                     if key in features:
                         keys = [f'{side}{suffix}_{field}' for side in ('left', 'right')
                                 for field in ('pos', 'quat') if f'{side}{suffix}_{field}' in z.files]
-                        expected[key] = np.concatenate([z[k].reshape(-1) for k in keys])
+                        values = []
+                        for j in range(0, len(keys), 2):
+                            pos, quat = transform_pose(z[keys[j]].reshape(-1), z[keys[j+1]].reshape(-1), contract)
+                            values.extend([pos, quat])
+                        expected[key] = np.concatenate(values)
                         retained.update(keys)
                 for key in features:
                     if key.startswith('observation.objects.'):
                         label = key[len('observation.objects.'):]
                         keys = [f'obj/{label}_{field}' for field in ('pos', 'quat')]
-                        expected[key] = np.concatenate([z[k].reshape(-1) for k in keys])
+                        values = []
+                        for j in range(0, len(keys), 2):
+                            pos, quat = transform_pose(z[keys[j]].reshape(-1), z[keys[j+1]].reshape(-1), contract)
+                            values.extend([pos, quat])
+                        expected[key] = np.concatenate(values)
                         retained.update(keys)
                     elif key.startswith('observation.images.'):
                         retained.add(key[len('observation.images.'):]+'_rgb')

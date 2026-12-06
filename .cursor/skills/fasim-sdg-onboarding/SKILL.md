@@ -44,10 +44,10 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 
 1. **优先配置**：本机覆盖 → 新机器人 SDG 包 → 新机器人编排 YAML／资产 variant → description 和 info。复用已有 controller/interface；不为换路径、帧名或机型增加源码分支。
 2. 当前 schema／接口不能表达需求时，先说明缺口与回归范围；配置接入任务不自动转为源码开发，只有用户另行授权才改源码。例如超出已有 insertion / placement_sequence 的任务判据、含固定旋转的 TCP offset 目前尚未完全配置化，不虚构不存在的配置键。
-3. 当前主线：`ROS=fiveages` 内部 `ROS2ControlLaunch`，xacro `isaac_sim` → `IsaacSimSystem`。不再对同一机器人启动外部 controller manager。资产根和 articulation 根可能不同。
+3. 当前主线：`run.sh` 的 `newton-physx` 启动后，先在 Isaac 内切到实际 PhysX 并确认，再打开 env USDA、Play、采集；每次重启重复，预设名不等于求解器。启动细节见环境参考。`ROS=fiveages` 内部 `ROS2ControlLaunch`，xacro `isaac_sim` → `IsaacSimSystem`。不再对同一机器人启动外部 controller manager。资产根和 articulation 根可能不同。
 4. SDG 用 Replicator／仿真状态采集；CLI → Isaac 为 Unix socket，编排／推理 → 运控和仿真查询为 ROS。分别排查，不把话题录制教程当作 SDG 实现。
 5. SDG 与编排是两套配置；核对 robot/task key、物体 prim、坐标系和 skill 注册。SDG 启动编排保留 `--no-reset --no-ensure-ros2-stack`。
-6. `joint_pos` 是观测，`joint_pos_cmd` 是目标。实测末端用动态刚体＋TCP，指令末端由匹配的 planning URDF 做 FK。基座运动、四元数顺序和夹爪语义必须与部署一致。
+6. `joint_pos` 是观测，`joint_pos_cmd` 是目标。实测末端用动态刚体＋TCP，指令末端由匹配的 planning URDF 做 FK。基座运动、四元数顺序和夹爪语义必须与部署一致。新夹爪/运控原点用可选任务 `export` 显式配置并冻结；历史数据用 `export --export-config`，见仓库 `docs/SDG_EXPORT_CONTRACT.md`。不得按首帧猜端点或在推理中重复转换已转换的动作。
 7. `done_when` 默认保留插管几何判据；有序抓放可选 `type: placement_sequence`，按仓库 `docs/SDG_PLACEMENT_COMPLETION.md` 配置阶段、释放及静态目标采集；自动采集在完整编排结束后检查末尾连续帧，不锁存中途成功。任务失败只影响标签和训练导出，不改变动作或结束批次。编排退出 0 不能当成功标签。G1 已启用可选 `feedback_step`/`feedback_gain` 插入反馈；旧 `align_segments`／无反馈超时实验仍已回退，两者不要混淆。
 8. 编排 `.venv` 与 LeRobot `.venv-train` 分离；新电脑不依赖残留的 LeRobot editable 子模块。训练／离线导出清理进程 `PYTHONPATH`，在线推理 source ROS 并检查实际 NumPy 路径、禁用 cv_bridge。
 

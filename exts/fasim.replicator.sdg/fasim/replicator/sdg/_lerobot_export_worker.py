@@ -18,6 +18,11 @@ from pathlib import Path
 
 import numpy as np
 
+if __package__:
+    from .export_contract import transform_pose
+else:
+    from export_contract import transform_pose
+
 
 def _log(msg: str) -> None:
     print(f"[export] {msg}", flush=True)
@@ -150,6 +155,7 @@ def main(req_path: str) -> int:
     done_frames = 0
 
     for ep_i, ep_frames in enumerate(episodes):
+        contract = (req.get("export_contracts") or [{}] * len(episodes))[ep_i]
         if len(episodes) > 1:
             _log(f"--- episode {ep_i}（{len(ep_frames)} 帧）")
         ep_ok = 0
@@ -253,8 +259,9 @@ def main(req_path: str) -> int:
                         for side in ("left", "right"):
                             pk, qk = f"{side}_pos", f"{side}_quat"
                             if pk in keys and qk in keys:
-                                ee.extend(np.asarray(z[pk], dtype=np.float32).reshape(-1)[:3])
-                                ee.extend(np.asarray(z[qk], dtype=np.float32).reshape(-1)[:4])
+                                pos, quat = transform_pose(z[pk].reshape(-1)[:3], z[qk].reshape(-1)[:4], contract)
+                                ee.extend(pos)
+                                ee.extend(quat)
                         if ee:
                             frame["observation.ee"] = np.asarray(ee, dtype=np.float32)
                     if "observation.ee_cmd" in clean:
@@ -262,8 +269,9 @@ def main(req_path: str) -> int:
                         for side in ("left", "right"):
                             pk, qk = f"{side}_cmd_pos", f"{side}_cmd_quat"
                             if pk in keys and qk in keys:
-                                eec.extend(np.asarray(z[pk], dtype=np.float32).reshape(-1)[:3])
-                                eec.extend(np.asarray(z[qk], dtype=np.float32).reshape(-1)[:4])
+                                pos, quat = transform_pose(z[pk].reshape(-1)[:3], z[qk].reshape(-1)[:4], contract)
+                                eec.extend(pos)
+                                eec.extend(quat)
                         if eec:
                             frame["observation.ee_cmd"] = np.asarray(eec, dtype=np.float32)
 
@@ -274,10 +282,8 @@ def main(req_path: str) -> int:
                     for lab in (req.get("obj_labels") or []):
                         pk, qk = f"obj/{lab}_pos", f"obj/{lab}_quat"
                         if pk in keys and qk in keys:
-                            frame[f"observation.objects.{lab}"] = np.concatenate([
-                                np.asarray(z[pk], dtype=np.float32).reshape(-1)[:3],
-                                np.asarray(z[qk], dtype=np.float32).reshape(-1)[:4],
-                            ])
+                            pos, quat = transform_pose(z[pk].reshape(-1)[:3], z[qk].reshape(-1)[:4], contract)
+                            frame[f"observation.objects.{lab}"] = np.concatenate([pos, quat]).astype(np.float32)
 
                 frame["task"] = task
                 ds.add_frame(frame)
@@ -301,6 +307,17 @@ def main(req_path: str) -> int:
 
     if hasattr(ds, "finalize"):
         ds.finalize()  # v3 有 finalize（聚合 stats/视频元信息）；旧版没有
+    if any(req.get("export_contracts", [])):
+        info_path = out / "meta" / "info.json"
+        info = json.loads(info_path.read_text())
+        info["sdg_export"] = {
+            "schema_version": 1, "episode_names": req["episode_names"],
+            "contracts": req["export_contracts"],
+            "quaternion_order": {"ee_action": "xyzw", "observation_poses": "wxyz"},
+            "transformed_fields": ["action (EE absolute only)", "observation.ee",
+                                   "observation.ee_cmd", "observation.objects.*"],
+        }
+        info_path.write_text(json.dumps(info, ensure_ascii=False, indent=2))
     _log(f"完成: {out}  ({n_ok} 帧 / {n_episodes} episode 保存成功)")
     if asp != "absolute":
         _log(f"  action 语义: {asp}")
