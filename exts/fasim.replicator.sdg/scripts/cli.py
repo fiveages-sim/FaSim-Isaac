@@ -1391,6 +1391,20 @@ def cmd_raw_clean(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_derive_lerobot(args: argparse.Namespace) -> int:
+    """Offline sign-only versioning; use the isolated LeRobot environment."""
+    from fasim.replicator.sdg import export_lerobot as ex
+    import subprocess
+    import os
+    py = Path(args.lerobot_python) if args.lerobot_python else ex.find_lerobot_python()
+    if py is None:
+        raise ValueError('No LeRobot Python environment found')
+    worker = Path(ex.__file__).with_name('derive_lerobot.py')
+    env = os.environ.copy()
+    env.pop('PYTHONPATH', None)
+    return subprocess.call([str(py), str(worker), args.dataset, args.out, args.export_config], env=env)
+
+
 def cmd_export_check(args: argparse.Namespace) -> int:
     """校验导出的 LeRobot 数据集能否被官方 LeRobotDataset 正确加载。
 
@@ -2627,6 +2641,13 @@ def build_parser():
     ex.add_argument("--export-config", default="",
                     help="显式导出语义 YAML；用于旧数据补充夹爪端点/静态坐标系，不能覆盖冲突的采集快照")
     ex.set_defaults(func=cmd_export)
+
+    derive = sub.add_parser('derive-lerobot', help='从已有 LeRobot v3 数据派生四元数连续化版本，不覆盖源数据')
+    derive.add_argument('dataset')
+    derive.add_argument('--out', required=True)
+    derive.add_argument('--export-config', required=True, help='仅 schema_version 和 quaternions 的 YAML')
+    derive.add_argument('--lerobot-python', default='')
+    derive.set_defaults(func=cmd_derive_lerobot)
 
     exc = sub.add_parser(
         "export-check",

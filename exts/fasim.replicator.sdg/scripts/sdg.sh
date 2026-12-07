@@ -71,6 +71,7 @@ usage() {
               fk <episode.npz>                     体检采集
               fk <*.replay_fN.npz> --source <ep>   体检回放
   diag        一键体检 episode（末端/关节/时间轴/物体/相机）
+  derive-lerobot  已有 LeRobot v3 → 新四元数连续化版本（--out / --export-config）
   raw-clean   完整验证 LeRobot 后清理所选原始会话（默认只验证）
               --batch <批次> --dataset <数据集> --runs run_001 [run_002 ...] [--apply]
   fk-diag     体检回放（回放 vs 编排，mm 级 + 方向）
@@ -160,7 +161,7 @@ case "$CMD" in
         export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
         exec "$PY" "${SCRIPT_DIR}/sdg_menu.py" "$@"
         ;;
-    capture|status|stop|doctor|info|pack|trim|live|live-status|live-stop|live-pause|live-resume|list|export|export-check|raw-clean|bench|randomize|randomize-check|motion|auto)
+    capture|status|stop|doctor|info|pack|trim|live|live-status|live-stop|live-pause|live-resume|list|export|export-check|derive-lerobot|raw-clean|bench|randomize|randomize-check|motion|auto)
         PY="$(pick_python)" || die "找不到带 PyYAML 的 python3（设 SDG_PYTHON）"
         export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
         exec "$PY" "${SCRIPT_DIR}/cli.py" "$CMD" "$@"

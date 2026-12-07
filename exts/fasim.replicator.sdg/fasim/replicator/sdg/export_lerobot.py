@@ -361,10 +361,12 @@ def _load_ee_actions(
              f"frames 有 {n_frames} 帧 —— 按 {min(n, n_frames)} 对齐")
         n = min(n, n_frames)
 
-    from .export_contract import transform_pose, validate
+    from .export_contract import transform_pose, validate, continuous_quaternions
     contract = validate(export_config)
     lp, lq = transform_pose(lp, lq, contract)
     rp, rq = transform_pose(rp, rq, contract)
+    lq = continuous_quaternions(lq[:n], contract.get('quaternions'))
+    rq = continuous_quaternions(rq[:n], contract.get('quaternions'))
     grip = _gripper_switch_series(ep_npz, n, contract.get("grippers")) if with_gripper else None
 
     for i in range(n):
@@ -487,6 +489,8 @@ def export_session(
         import yaml
         export_config = yaml.safe_load(Path(export_config).read_text())
     contracts = select_contracts(metas, export_config)
+    if any(c.get('quaternions') for c in contracts) and str(action_space).lower() not in ('ee_absolute', 'ee_absolute_gripper'):
+        raise ValueError('Quaternion continuity is only supported for absolute EE action export')
     if str(action_space).lower() == "ee_delta" and any(c.get("pose_frame") for c in contracts):
         raise ValueError("Configured pose_frame is supported for absolute EE actions, not ee_delta")
 

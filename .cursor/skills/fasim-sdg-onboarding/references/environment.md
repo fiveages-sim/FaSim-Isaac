@@ -65,6 +65,10 @@ RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 
 这是参考采集启动组合，但 `newton-physx` 预设不会切换求解器。**启动完成 → 在 Isaac 内切到 PhysX 并读回确认 → 打开任务 USDA → Play/内部运控就绪 → SDG 采集**；每次重启同样执行。当前 SDG 按 PhysX 的刚体/tensor 功能验收。可在 Isaac 内调用 `SimulationManager.switch_physics_engine("physx")`，再检查 `get_active_physics_engine()=="physx"`；不得在普通系统 Python 中调用。Kit 名称、资产 `Physics` 变体和实际求解器需一起检查，不要仅凭 `newton` 字样强制改资产变体。由 FaSim `run.sh` 依次 source underlay/运控 workspace；不要绕过其 ROS 动态库处理直接照搬系统终端环境。
 
+批量重启若未生成PhysX就绪证据，先区分启动/场景初始化、引擎切换与socket服务各阶段。2026-12-07 W2第27轮后的重启在任务USDA加载前报`Cannot create a PhysicsScene without a USD stage`并持续重复Newton初始化警告；监督脚本的统一socket超时并不证明socket本身有错。用户要求异常即停时，保留已采RAW和批次/随机化续采编号，停止后续轮次，不通过延长超时或自动重试掩盖未定位的异常；收尾恢复临时启动配置。具体记录见仓库`docs/W2_SDG_APPEND30_20261207.md`。
+
+该次W2恢复通过“Kit启动先禁物理步进 → 脚本同步STOP → 确认有效匿名stage → 切PhysX并读回 → 恢复物理步进 → 加载任务/Play”完成，两次冷启动及剩余3轮通过。配置`/app/player/playSimulations=false`仅限启动保护，PhysX就绪后须恢复true；不要以固定等待若干app update代替阶段检查。底层最早PLAY触发源尚未复现，不宣称SDK已修复。实现和证据见仓库`docs/W2_ISAAC_STARTUP_RECOVERY_20261207.md`。
+
 ### lerobot_ros2
 
 只补动作编排不需要训练、HUG 或灵巧手依赖：

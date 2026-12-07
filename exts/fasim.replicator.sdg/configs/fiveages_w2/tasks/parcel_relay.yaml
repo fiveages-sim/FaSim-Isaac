@@ -155,6 +155,9 @@ replay:
 # Opt-in export semantics; resolved and frozen in each session.json.
 export:
   schema_version: 1
+  quaternions:
+    mode: continuous
+    initial: largest_component_positive
   grippers:
     left:
       joint: left_gripper_joint

@@ -49,7 +49,42 @@ pose_frame:
 
 W2 首20轮对应项目 `sdg/export.yaml`；任务注册配置用 `motion_world_origin` 实时解析快照。核心代码无 W2 判断或 5 cm 常量。
 
-## 字段与验收
+## 可选的绝对动作四元数连续化
+
+新配置为同一 schema_version 1 的可选扩展；省略时不改变旧导出数值，G1/G1D 配置不启用。W2 parcel_relay 的**未来采集**已启用：
+
+```yaml
+export:
+  schema_version: 1
+  quaternions:
+    mode: continuous
+    initial: largest_component_positive
+  # grippers / pose_frame 仍按任务配置
+```
+
+处理范围仅为 `ee_absolute` / `ee_absolute_gripper` 的 action 四元数；不自动改 observation.ee、物体位姿、原始帧或 FK NPZ。其他 action_space 搭配此策略会报错，避免配置被静默忽略。先执行参考系变换，再逐回合、逐末端处理符号，最后按 xyzw 写 action。首帧选绝对值最大分量为正，平局按 wxyz 顺序；后续与前帧点积为负时整体取负。只翻号、不归一化掩盖坏数据；非有限或范数偏离 1 超过 1e-3 时失败。不能逐帧强制 w 为正。
+
+策略随 export_config 冻结到新 session，并记录在导出元数据的 contracts 中。已有会话快照继续严格防覆盖，不能用新策略偷偷覆盖旧快照；不同策略不得混导；后续采集宜新建批次，避免与旧快照混合。项目原有 `sdg/export.yaml` 是历史坐标／夹爪契约，保持原样。
+
+### 原始数据已清理：派生新 LeRobot 版本
+
+```bash
+env -u PYTHONPATH ./exts/fasim.replicator.sdg/scripts/sdg.sh derive-lerobot \
+  /path/to/original_lerobot_v3 \
+  --out /path/to/new_lerobot_v3 \
+  --export-config /path/to/quaternion_continuity.yaml \
+  --lerobot-python /path/to/lerobot_ros2/.venv-train/bin/python
+```
+
+这里的 YAML 根节点只允许 `schema_version: 1` 和上述 `quaternions`，不包 export，不允许再应用 pose_frame 或 grippers。已有 LeRobot action 已完成坐标转换及夹爪标注，重复应用会出错。W2 示例位于项目 `sdg/quaternion_continuity.yaml`。
+
+工具只支持已完整导出的本地 v3.0 数据树，不筛选／重编号 episode；小批次训练通过 `--dataset.episodes` 选回合。按动作 feature 中 `*.quat.x/y/z/w` 名称识别完整组，支持不同末端名称及数量。输出必须是源树之外的新目录，不覆盖；失败目录带 `.partial-*` 标记。视频原样复制，不重编码，不与源文件共享可写硬链接；数据索引、时间戳、其他列和元数据保留。
+
+四元数修改后，以 float64 累积计算全局和逐回合 action 的 mean/std/min/max/count/quantiles，避免 float32 长序列统计对近常量维度产生显著误差。写入 `SDG_DERIVATION.json` 和 `meta/info.json.sdg_derivations`，保留原导出契约并追加来源及处理策略；不复制旧 QA_ACCEPTED 标记。重新运行 export-check 和数值／视频核验后才用于训练，不给旧 checkpoint 偷换新统计。
+
+2026-12-07 W2 派生版本的全量 73,406 帧已核对：3,955 行仅四元数符号改变，物理旋转不变，左右回合内跳变均为 0，16 个视频 SHA256 一致。小训练记录见 `docs/W2_QUATERNION_FIX_TEST_20261207.md`。
+
+## 原有字段与验收
 
 转换公式 `T_target_object = inverse(T_source_target) * T_source_object`，支持平移和旋转。绝对 EE action 的 FK 指令、observation.ee、可用的 observation.ee_cmd、所有 observation.objects.* 同步转换；关节 state、图像保持不变。action EE 四元数仍为 **xyzw**，观测位姿为 **wxyz**。`meta/info.json.sdg_export` 记录逐回合配置、来源回合、四元数顺序及字段范围。
 

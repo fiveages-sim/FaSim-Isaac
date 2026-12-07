@@ -23,9 +23,14 @@ def validate(config, *, resolved=True):
     c = deepcopy(config or {})
     if not c:
         return c
-    _keys(c, ('schema_version', 'grippers', 'pose_frame'), 'export')
+    _keys(c, ('schema_version', 'grippers', 'pose_frame', 'quaternions'), 'export')
     if c.get('schema_version') != 1:
         raise ValueError('export.schema_version must be 1')
+    if 'quaternions' in c:
+        p = c['quaternions']
+        _keys(p, ('mode', 'initial'), 'quaternions')
+        if p.get('mode') != 'continuous' or p.get('initial') != 'largest_component_positive':
+            raise ValueError('quaternions requires mode: continuous and initial: largest_component_positive')
     if 'grippers' in c:
         _keys(c['grippers'], ('left', 'right'), 'grippers')
         if set(c['grippers']) != {'left', 'right'}:
@@ -73,6 +78,52 @@ def resolve(config, read_pose):
         p, q = read_pose(f['reference_prim'])
         f['target_in_source'] = dict(position=list(p), quaternion_wxyz=list(q))
     return validate(c)
+
+
+def continuous_quaternions(values, policy, *, order='wxyz'):
+    """Sign-only, episode-local operation. Never normalize away invalid input.
+
+    First-frame tie breaking uses canonical wxyz order, independently of storage.
+    Missing policy is an exact opt-out, including dtype and bit pattern.
+    """
+    q = np.asarray(values)
+    if not policy:
+        return q
+    validate({'schema_version': 1, 'quaternions': policy})
+    if order not in ('wxyz', 'xyzw') or q.ndim != 2 or q.shape[1] != 4:
+        raise ValueError('Expected an episode of quaternions (N,4) and explicit order')
+    if not np.isfinite(q).all() or np.any(np.abs(np.linalg.norm(q, axis=1)-1) > 1e-3):
+        raise ValueError('Quaternion continuity requires finite unit quaternions')
+    out = q.copy()
+    if not len(out):
+        return out
+    canonical = out[0] if order == 'wxyz' else out[0, [3,0,1,2]]
+    if canonical[np.argmax(np.abs(canonical))] < 0:
+        out[0] *= -1
+    for i in range(1, len(out)):
+        if np.dot(out[i-1], out[i]) < 0:
+            out[i] *= -1
+    return out
+
+
+def continuous_action_quaternions(actions, names, policy):
+    """Named absolute EE action groups; supports any number of end effectors."""
+    a = np.asarray(actions)
+    if not policy:
+        return a
+    if a.ndim != 2 or not names or len(names) != a.shape[1] or len(set(names)) != len(names):
+        raise ValueError('Unique action feature names matching action shape are required')
+    prefixes = sorted({name.rsplit('.quat.', 1)[0] for name in names if '.quat.' in name})
+    if not prefixes:
+        raise ValueError('No named absolute quaternion action groups')
+    out = a.copy()
+    for prefix in prefixes:
+        expected = [prefix+'.quat.'+axis for axis in 'xyzw']
+        if any(name not in names for name in expected):
+            raise ValueError('Incomplete quaternion group: '+prefix)
+        cols = [names.index(name) for name in expected]
+        out[:, cols] = continuous_quaternions(a[:, cols], policy, order='xyzw')
+    return out
 
 
 def select_contracts(metas, override=None):

@@ -66,3 +66,45 @@ def test_action_frame_and_quaternion_order(tmp_path):
     np.savez(p,**vals,joint_names=['left_custom','right_custom'],joint_pos_cmd=[[0,.04]])
     a=ex._load_ee_actions(p,1,True,cfg)[0]
     assert np.allclose(a,[.05,.2,.3,0,0,0,1,.05,.2,.3,0,0,0,1,0,1])
+
+
+POLICY = {'mode':'continuous', 'initial':'largest_component_positive'}
+
+
+def test_sign_policy_order_equivalence_and_rotation_preservation():
+    # Cross w=0 without crossing a representation hemisphere boundary.
+    q=np.array([[.1,.995,0,0],[-.1,.995,0,0],[.2,-.98,0,0]])
+    q/=np.linalg.norm(q,axis=1,keepdims=True)
+    fixed=c.continuous_quaternions(q,POLICY)
+    assert np.all(np.sum(fixed[:-1]*fixed[1:],axis=1)>=0)
+    assert fixed[1,0]<0  # not naive per-frame w-positive canonicalization
+    assert np.allclose(np.abs(np.sum(q*fixed,axis=1)),1)
+    assert np.array_equal(c.continuous_quaternions(q[:,[1,2,3,0]],POLICY,order='xyzw'),fixed[:,[1,2,3,0]])
+    assert np.array_equal(c.continuous_quaternions(-q,POLICY),fixed)
+    assert np.array_equal(c.continuous_quaternions(fixed,POLICY),fixed)
+    assert c.continuous_quaternions(q,None) is q
+
+
+def test_named_groups_and_no_other_action_changes():
+    names=['gripper','tool.quat.z','tool.quat.w','tool.quat.x','tool.quat.y','x']
+    a=np.array([[1,0,-1,0,0,7],[0,0,1,0,0,8]],dtype=np.float32)
+    b=c.continuous_action_quaternions(a,names,POLICY)
+    assert np.array_equal(a[:,[0,5]],b[:,[0,5]])
+    assert np.array_equal(b[:,2],[1,1])
+    assert np.array_equal(a[:,2],[-1,1])
+    with pytest.raises(ValueError):c.continuous_action_quaternions(a,names[:-1],POLICY)
+    with pytest.raises(ValueError):c.continuous_quaternions([[0,0,0,0]],POLICY)
+    with pytest.raises(ValueError):c.validate({'schema_version':1,'quaternions':{'mode':'typo'}})
+
+
+def test_export_policy_opt_in_and_episode_reset(tmp_path):
+    p=tmp_path/'ep.npz'
+    q=np.array([[.5,-.5,.5,-.5],[-.5,.5,-.5,.5]],dtype=np.float32)
+    np.savez(p,**{s+'_cmd_'+k:v for s in ('left','right') for k,v in [('pos',np.zeros((2,3))),('quat',q)]})
+    old=np.array(ex._load_ee_actions(p,2))
+    assert np.array_equal(old[:,3:7],q[:,[1,2,3,0]])
+    cfg={'schema_version':1,'quaternions':POLICY}
+    new=np.array(ex._load_ee_actions(p,2,export_config=cfg))
+    assert np.array_equal(new[:,3:7],np.repeat(q[:1,[1,2,3,0]],2,axis=0))
+    assert np.array_equal(new,ex._load_ee_actions(p,2,export_config=cfg))
+    with pytest.raises(ValueError):c.select_contracts([{'export_config':contract()}],{**contract(),**{'quaternions':POLICY}})
