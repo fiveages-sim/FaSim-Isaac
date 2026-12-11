@@ -206,21 +206,42 @@ def _kill_stale_launch(pid_path: str) -> None:
 
 
 def _reap(proc: subprocess.Popen, log_file, pid_path: str) -> None:
-    """Wait for Nav2 to exit; escalate to SIGKILL if it ignores SIGTERM."""
+    """Wait for the entire Nav2 process group to exit; escalate to SIGKILL."""
+    deadline = time.monotonic() + _REAP_TIMEOUT_S
     try:
-        proc.wait(timeout=_REAP_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
-            try:
-                proc.kill()
-            except Exception:
-                pass
-        try:
-            proc.wait(timeout=2.0)
-        except Exception:
+            proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
             pass
+
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(proc.pid, 0)
+            except (ProcessLookupError, PermissionError, OSError):
+                break
+            time.sleep(0.1)
+
+        group_alive = proc.poll() is None
+        if not group_alive:
+            try:
+                os.killpg(proc.pid, 0)
+                group_alive = True
+            except (ProcessLookupError, PermissionError, OSError):
+                group_alive = False
+
+        if group_alive:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
     finally:
         if log_file is not None:
             try:

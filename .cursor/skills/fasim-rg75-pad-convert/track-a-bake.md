@@ -32,16 +32,16 @@ Golden：`heavy_carry/`（非对称 + 臂 CAD）、`load_type1/`（对称臂 + �
 3. 从 geometries/instances/materials **subset bake**（优先）；慎用旧 `components/*.usdc`（heavy 曾错位）。
 4. 保留 mesh 内 `scale≈0.001` / 本地旋转。
 5. 写 mount：清 `simulationOwner`；可选 `PadMaterials`。
-7. `RG75.usda` **仅追加** `Pad=<purpose>`（不改默认选中）。
-8. Side sticky / mujoco overs：**默认跳过**；仅当用户明确授权「可以改 Side / Physics」且确有臂间 CAD 时再动。
-9. PhysX 验收；删临时 `RG75_*_Left/Right`（勿留在仓库）。
+6. `RG75.usda` **仅追加** `Pad=<purpose>`（不改默认选中）。
+7. Side sticky / mujoco overs：**默认跳过**；仅当用户明确授权「可以改 Side / Physics」且确有臂间 CAD 时再动。
+8. PhysX 验收；删临时 `RG75_*_Left/Right`（勿留在仓库）。
 
 ## 碰撞
 
-- tip instances：`PhysicsCollisionAPI` + 合适 approximation（heavy：`convexDecomposition`）。
-- 可选共享 `Physics/mujoco.usda` overs（路径必须存在于该 Pad）。
+- tip instances：`PhysicsCollisionAPI` + 合适 approximation（heavy 类初始可用 `convexDecomposition`；注：`heavy_carry` 现已升级为 **Track C2 解析 `def Cube`**）。
+- 可选共享 `Physics/mujoco.usda` overs（路径必须存在于该 Pad）。若后续升级为 Track C2 解析 `Cube`，须移除 `instances.usda` 原型碰撞并删除 `Physics/mujoco.usda` 中对应的旧 mesh overs。
 - **不为 Newton** 改成单 `convexHull` 或删 overs。
 
 ## 与 Track B/C
 
-bake 完成后若用户改用 Cube 碰撞交付，下一轮按 **Track C 重挂**，不要混用 AI mirror。
+bake 完成后若改用简化 Cube 碰撞，下一轮按 **Track C（C1 双 usdc 或 C2 USDA 解析 `def Cube`）**重挂，不要在含碰撞体的容器上使用负 `scale`。

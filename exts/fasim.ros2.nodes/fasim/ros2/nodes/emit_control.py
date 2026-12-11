@@ -171,6 +171,114 @@ def _resolve_planning_robot_name(
     return planning_robot_name
 
 
+_DEFAULT_GRIPPER_FORCE_THRESHOLD = 20.0
+_DEFAULT_GRIPPER_FORCE_FEEDBACK_RATIO = 0.1
+
+
+def _urdf_effort_state_joints(urdf_xml: str) -> set[str]:
+    """Return joint names that declare ``<state_interface name="effort"/>`` in ``<ros2_control>``."""
+    import xml.etree.ElementTree as ET
+
+    if not urdf_xml:
+        return set()
+    try:
+        root = ET.fromstring(urdf_xml)
+    except ET.ParseError:
+        return set()
+    effort_joints: set[str] = set()
+    for rc in root.findall("ros2_control"):
+        for joint in rc.findall("joint"):
+            jname = str(joint.get("name") or "").strip()
+            if not jname:
+                continue
+            for si in joint.findall("state_interface"):
+                if str(si.get("name") or "").strip() == "effort":
+                    effort_joints.add(jname)
+                    break
+    return effort_joints
+
+
+def _soft_stop_env_settings() -> tuple[bool, float, float]:
+    """Read ``FASIM_GRIPPER_*`` env overrides for simulation gripper soft-stop defaults."""
+    raw_en = os.environ.get("FASIM_GRIPPER_SOFT_STOP", "1").strip().lower()
+    enabled = raw_en not in ("0", "false", "no", "off")
+    try:
+        threshold = float(
+            os.environ.get("FASIM_GRIPPER_FORCE_THRESHOLD", str(_DEFAULT_GRIPPER_FORCE_THRESHOLD))
+            or _DEFAULT_GRIPPER_FORCE_THRESHOLD
+        )
+    except ValueError:
+        threshold = _DEFAULT_GRIPPER_FORCE_THRESHOLD
+    try:
+        ratio = float(
+            os.environ.get(
+                "FASIM_GRIPPER_FORCE_FEEDBACK_RATIO",
+                str(_DEFAULT_GRIPPER_FORCE_FEEDBACK_RATIO),
+            )
+            or _DEFAULT_GRIPPER_FORCE_FEEDBACK_RATIO
+        )
+    except ValueError:
+        ratio = _DEFAULT_GRIPPER_FORCE_FEEDBACK_RATIO
+    ratio = max(0.0, min(1.0, ratio))
+    return enabled, threshold, ratio
+
+
+def _apply_sim_gripper_soft_stop_defaults(config: dict, urdf_xml: str) -> list[str]:
+    """Inject default soft-stop params for unconfigured AdaptiveGripperControllers."""
+    enabled, force_threshold, force_feedback_ratio = _soft_stop_env_settings()
+    if not enabled or not isinstance(config, dict):
+        return []
+    effort_joints = _urdf_effort_state_joints(urdf_xml)
+    if not effort_joints:
+        return []
+
+    cm_section = None
+    for key, val in config.items():
+        if key == "controller_manager" or key.endswith("/controller_manager"):
+            if isinstance(val, dict):
+                cm_section = val
+                break
+    cm_params = cm_section.get("ros__parameters") if isinstance(cm_section, dict) else None
+    if not isinstance(cm_params, dict):
+        return []
+
+    modified: list[str] = []
+    for ctrl_name, meta in cm_params.items():
+        if not isinstance(meta, dict):
+            continue
+        ctrl_type = str(meta.get("type") or "").strip()
+        if not ctrl_type.endswith("AdaptiveGripperController"):
+            continue
+        section = config.get(ctrl_name)
+        if section is None:
+            for key, val in config.items():
+                if key.rsplit("/", 1)[-1] == ctrl_name and isinstance(val, dict):
+                    section = val
+                    break
+        if not isinstance(section, dict):
+            continue
+        params = section.setdefault("ros__parameters", {})
+        if not isinstance(params, dict):
+            continue
+        if "force_threshold" in params or "force_feedback_ratio" in params:
+            continue
+        joint_name = str(params.get("joint") or "gripper_joint").strip()
+        if joint_name not in effort_joints:
+            continue
+        params["use_effort_interface"] = True
+        params["force_threshold"] = force_threshold
+        params["force_feedback_ratio"] = force_feedback_ratio
+        params["require_closing_effort_sign"] = True
+        modified.append(str(ctrl_name))
+        print(
+            f"[INFO] Sim gripper soft-stop default: {ctrl_name} "
+            f"(joint={joint_name}, force_threshold={force_threshold:g}, "
+            f"force_feedback_ratio={force_feedback_ratio:g})",
+            file=sys.stderr,
+        )
+    return modified
+
+
 def _ft_sides_enabled(launch_configurations: dict, profile_path: str) -> tuple[bool, bool]:
     import yaml
 
@@ -607,6 +715,8 @@ def emit(args: argparse.Namespace) -> dict:
                     cm_params.pop(short, None)
                 print(f"[INFO] Stripped controller '{short}' (enable_gripper=false)", file=sys.stderr)
 
+    _apply_sim_gripper_soft_stop_defaults(config, robot_description)
+
     # ATM params before CM namespace rewrite (extract_info_file_name needs bare keys).
     atm_params_path = None
     if _as_bool(getattr(args, "enable_arms_target_manager", "true")):
@@ -662,7 +772,7 @@ def emit(args: argparse.Namespace) -> dict:
 
 
 # Bump when the cached payload schema or the fingerprint inputs change.
-_CACHE_VERSION = 2
+_CACHE_VERSION = 4
 
 # Mesh/texture blobs do not change the xacro text emit writes. Skipping them
 # keeps the per-hit fingerprint walk well under the xacro it replaces.
@@ -785,6 +895,7 @@ def _cache_key(args: argparse.Namespace) -> str:
             "arms": (getattr(args, "arms", "") or "").strip(),
             "isaac_prim_path": (getattr(args, "isaac_prim_path", "") or "").strip(),
             "profile": profile_info,
+            "gripper_soft_stop": _soft_stop_env_settings(),
         },
         "prefixes": prefixes,
         "packages": packages,

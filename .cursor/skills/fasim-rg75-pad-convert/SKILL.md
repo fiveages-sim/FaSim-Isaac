@@ -3,10 +3,11 @@ name: fasim-rg75-pad-convert
 description: >-
   Convert or mount Jodell RG75 finger pads onto robots/grippers/Jodell/RG75 Pad
   variants. Tracks: A Asset-Transformer bake; B thin tip-USDC mount (rotation OK);
-  C human cube-collider tip USDCs (no mount scale=-1). Use for heavy_carry, type1,
-  load_type1, load_type2, detector_type1, scanner sensors. ALWAYS ask the intake
-  template before editing; stay inside RG75 Pad/Sensor payloads unless user says
-  otherwise.
+  C simplified Cube colliders (C1 human dual-USDC; C2 USDA analytic def Cube with
+  visual-only mirror & latch/groove preservation). Use for heavy_carry,
+  heavy_type2..8, type1, load_type1..4, detector_type1, scanner sensors. ALWAYS
+  ask the intake template before editing; stay inside RG75 Pad/Sensor payloads
+  unless user says otherwise.
 ---
 
 # FaSim RG75 Pad Convert
@@ -34,12 +35,14 @@ description: >-
 3. 输入形态（选一）？
    [ ] A：Asset Transformer 整爪 USDA（左/右或单侧）
    [ ] B：现成 tip .usdc（靠旋转对齐左右指）
-   [ ] C：已含 /root/collision/Cube* 的 tip .usdc（不规则则两份镜像）
+   [ ] C1：已含 /root/collision/Cube* 的 tip .usdc（两份镜像）
+   [ ] C2：单/双 tip 资产 + USDA 解析 def Cube 简化碰撞（保留卡扣/凹槽，忽略细波纹）
 
 4. 碰撞（选一；可多选说明）？
    [ ] 暂无 / 后补
    [ ] tip mesh convexDecomposition（或源 usdc 已带）
-   [ ] 人工 Cube（boundingCube / convexHull）
+   [ ] 人工 Cube（GUI boundingCube / convexHull）
+   [ ] USDA 解析 def Cube（Track C2，严格正缩放，保留卡扣凹槽）
    [ ] 其他：________
 
 5. 运动学（选一）？
@@ -72,22 +75,23 @@ description: >-
 
 | Track | 输入 | Golden | Side / Physics |
 |-------|------|--------|----------------|
-| **A — bake** | Transformer 整爪 | `heavy_carry/`、`load_type1/` | **默认不改**；heavy 式要 Side 时须用户明确授权 |
+| **A — bake** | Transformer 整爪 | `load_type1/` | **默认不改**；heavy 式要 Side 时须用户明确授权 |
 | **B — USDC 薄挂载** | tip usdc + 旋转可对齐 | `type1/`、`detector_type1/` | 不改 |
-| **C — 简化碰撞 USDC** | Cube tip usdc；镜像两份 | `load_type2/` | 不改 |
+| **C1 — GUI 简化碰撞 USDC** | 双 Cube tip usdc | `load_type2/` | 不改 |
+| **C2 — USDA 解析 `def Cube`** | 单/双 tip + `collision_boxes` | `load_type4/`、`heavy_carry/`、`heavy_type2..8/` | 改已有重做时须清 `mujoco.usda` 旧 mesh overs |
 
 细则：[track-a-bake.md](track-a-bake.md) · [track-b-usdc-mount.md](track-b-usdc-mount.md) · [track-c-simplified-collision.md](track-c-simplified-collision.md)
 
 **选轨**
 
 ```
-Transformer 整爪？ ──是──► A
-tip usdc 且有 Cube 碰撞？ ──是──► C
+Transformer 整爪且保留 mesh 碰撞？ ──是──► A
+tip usdc 已有人工 Cube 碰撞？ ──是──► C1
+单 usdc 需镜像，或重做高质量解析 Cube 碰撞？ ──是──► C2（视觉子节点 scale=-1 + 碰撞 OFF + 正缩放 def Cube）
 tip usdc 且旋转可对齐？ ──是──► B
-必须镜像且无第二份 usdc？ ──► 请用户先 GUI 做第二份（Track C 前置）
 ```
 
-**禁止：** mount `scale=-1`；AI `pad_mirror` 主路径；未授权改 Side 却按 side 互换 tip。
+**禁止：** 含碰撞体的 mount / 碰撞容器 `scale=-1`（纯视觉无碰撞子节点镜像用于 C2）；AI `pad_mirror` 主路径；未授权改 Side 却按 side 互换 tip。
 
 ---
 
@@ -124,7 +128,7 @@ tip usdc 且旋转可对齐？ ──是──► B
 ### 其它硬禁
 
 - 改 RG75↔TCP / 根朝向「救」某一 Pad  
-- mount `scale` 负分量  
+- 含碰撞体的 mount / `collision_boxes` 负 `scale`（允许纯视觉无碰撞子节点用 `scale=(-1,1,1)` 镜像）  
 - 视觉 mesh 与 Cube 双开碰撞  
 - 本流程 chase Newton tip  
 
@@ -145,12 +149,12 @@ tip usdc 且旋转可对齐？ ──是──► B
 
 ```
 1. 问诊模板 → 定 Track / Sensor / 授权范围
-2. 只读 Golden + RG75.usda 登记写法
-3. 新建 payloads/Pad/<purpose>/（+ 可选 Sensor/）
-4. 写 mount：simulationOwner 清空；TF；scale 无负分量
+2. 只读 Golden + RG75.usda 登记写法（重做已有 Pad 碰撞时先导出改前视觉顶点与 `pad_tcp` 基线 `.npz`）
+3. 新建或更新 payloads/Pad/<purpose>/（+ 可选 Sensor/）
+4. 写 mount / `collision_boxes`：simulationOwner 清空；TF；碰撞体局部 `scale` 严格为正；保留卡扣与凹槽
 5. RG75.usda 仅追加 Pad=/Sensors=；不改默认选中
-6. 若用户授权且需要 → 再改 Side / Physics（否则跳过）
-7. PhysX 验收；确认其它 Pad 未被动
+6. 若用户授权且需要 → 再改 Side / `instances.usda` / `Physics/mujoco.usda`（否则跳过）
+7. `pxr` 全组合基线核验 + 真实 2D 截平面 1 mm 局部放大图复核 + PhysX 验收；确认其它 Pad 未被动
 8. 删临时整爪目录（若在 RG75 树内临时建过）
 ```
 
@@ -164,9 +168,11 @@ tip usdc 且旋转可对齐？ ──是──► B
 |------|------|------|
 | 入口 | `RG75.usda` | 只追加 variant |
 | type1 / detector | `Pad/type1/` `Pad/detector_type1/` | B |
-| heavy | `Pad/heavy_carry/` | A；Side 已有 sticky（历史） |
+| heavy_carry | `Pad/heavy_carry/` | A + C2 解析 Cube；`pad_right` 非对称 L/R；`instances.usda` + `mujoco.usda` 已去 mesh 碰撞 |
+| heavy_type2..8 | `Pad/heavy_type2..8/` | C2 解析 Cube，保留末端卡扣凹槽；`type3` 容器正缩放重构；`type7` 含 `pad_tcp` |
 | load_type1 | `Pad/load_type1/` | A，无 Side |
-| load_type2 | `Pad/load_type2/` | C，无 Side |
+| load_type2 | `Pad/load_type2/` | C1 双 usdc，无 Side |
+| load_type4 | `Pad/load_type4/` | C2 单 usdc 视觉镜像 + 解析 Cube，无 Side |
 | scanner | `Sensor/scanner_type1/` | Sensors |
 | Side | `Side/left\|right.usda` | **默认只读** |
 
