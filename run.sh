@@ -27,6 +27,9 @@ CLI_ROS_WS=""
 CLI_INSTANCE=""
 CLI_KIT_PROFILE=""
 CLI_ASSET_REGION=""
+CLI_USD=""
+AUTOPLAY=0
+NO_ATM=0
 LIST_KIT_PROFILES=0
 NONINTERACTIVE=0
 
@@ -38,6 +41,9 @@ usage() {
 
 选项（可跳过交互）:
   --headless            Headless Streaming
+  --usd PATH            启动后自动打开指定的 USD/USDA 场景（并启用 sim_control）
+  --autoplay            与 --usd 配合使用，打开场景后自动 Play
+  --no-atm              不启动 arms_target_manager 伴随进程
   --physics physx|newton
   --cpu 0|1|auto        CPU performance（0=跳过）
   --ros-ws PATH         默认加载的 ROS2 工作空间（含 install/setup.bash）
@@ -73,6 +79,15 @@ while [ $# -gt 0 ]; do
         --asset-region)
             CLI_ASSET_REGION="${2:-}"; shift 2
             ;;
+        --usd)
+            CLI_USD="${2:-}"; shift 2
+            ;;
+        --autoplay)
+            AUTOPLAY=1; shift
+            ;;
+        --no-atm)
+            NO_ATM=1; shift
+            ;;
         --list-kit-profiles)
             LIST_KIT_PROFILES=1; shift
             ;;
@@ -90,6 +105,26 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+if [ -n "$CLI_USD" ]; then
+    if [[ "$CLI_USD" != /* ]]; then
+        CLI_USD="$(pwd)/$CLI_USD"
+    fi
+    if command -v realpath >/dev/null 2>&1; then
+        CLI_USD="$(realpath -m "$CLI_USD")"
+    fi
+    if [ ! -f "$CLI_USD" ]; then
+        print_error "找不到 USD 场景文件: $CLI_USD"
+        exit 2
+    fi
+    export FASIM_STARTUP_USD="$CLI_USD"
+    if [ "$AUTOPLAY" -eq 1 ]; then
+        export FASIM_STARTUP_AUTOPLAY=1
+    fi
+fi
+if [ "$NO_ATM" -eq 1 ]; then
+    export FASIM_DISABLE_ARMS_TARGET_MANAGER=1
+fi
 
 if [ ! -f "$FA_SIM_CONFIG" ]; then
     print_error "找不到配置文件: $FA_SIM_CONFIG"
@@ -553,7 +588,7 @@ interactive_config() {
 
     if [ "$NONINTERACTIVE" -eq 1 ]; then
         reselect=0
-    elif [ -n "$CLI_PHYSICS$CLI_CPU$CLI_ROS_WS$CLI_INSTANCE$CLI_KIT_PROFILE$CLI_ASSET_REGION" ]; then
+    elif [ -n "$CLI_PHYSICS$CLI_CPU$CLI_ROS_WS$CLI_INSTANCE$CLI_KIT_PROFILE$CLI_ASSET_REGION$CLI_USD" ]; then
         # 命令行已指定部分项：不再进菜单，直接用（默认 + 覆盖）
         reselect=0
     else
@@ -825,6 +860,9 @@ if [ "${#ISAAC_EXCLUDED_EXTS[@]}" -gt 0 ]; then
     print_info "禁用冲突扩展: ${ISAAC_EXCLUDED_EXTS[*]}"
 fi
 build_isaac_setting_args
+if [ -n "$CLI_USD" ]; then
+    ISAAC_KIT_EXTRA_ARGS+=("--enable" "isaacsim.ros2.sim_control")
+fi
 if [ "${#ISAAC_KIT_PROFILE_SETTINGS[@]}" -gt 0 ]; then
     print_info "Kit 预设档位: ${RUN_KIT_PROFILE} -> ${ISAAC_KIT_PROFILE_SETTINGS[*]}"
 fi

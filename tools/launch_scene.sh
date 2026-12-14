@@ -23,6 +23,7 @@ CLI_ROS_WS=""
 CLI_ASSET_REGION=""
 READY_FILE=""
 NO_AUTOPLAY=0
+NO_ATM=0
 
 usage() {
     cat <<'EOF'
@@ -41,6 +42,7 @@ usage() {
   --asset-region none|us|china
   --ready-file PATH     场景就绪后原子写入的 JSON 文件路径
   --no-autoplay         打开场景但不自动 Play
+  --no-atm              不启动 arms_target_manager 伴随进程
   -h, --help
 EOF
 }
@@ -79,6 +81,9 @@ while [ $# -gt 0 ]; do
             ;;
         --no-autoplay)
             NO_AUTOPLAY=1; shift
+            ;;
+        --no-atm)
+            NO_ATM=1; shift
             ;;
         -h|--help)
             usage; exit 0
@@ -351,6 +356,10 @@ for ka in "${KIT_ARGS[@]:-}"; do
 done
 
 print_info "启动 standalone runner: physics=${RUN_PHYSICS_BACKEND} headless=${HEADLESS} usd=${USD_PATH}"
+
+if [ "$NO_ATM" -eq 1 ]; then
+    export FASIM_DISABLE_ARMS_TARGET_MANAGER=1
+fi
 
 if [ -z "${ZENOH_PID:-}" ]; then
     exec "${RUNNER_CMD[@]}"

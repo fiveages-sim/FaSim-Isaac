@@ -57,6 +57,11 @@ class OgnSwerveController:
             align_full=db.inputs.alignFull,
             align_zero=db.inputs.alignZero,
             flip_hysteresis=db.inputs.flipHysteresis,
+            max_steer_angle=db.inputs.maxSteerAngle,
+            cmd_tau=db.inputs.cmdTau,
+            linear_accel=db.inputs.linearAccel,
+            angular_accel=db.inputs.angularAccel,
+            wheel_accel=db.inputs.wheelAccel,
         )
         db.outputs.Steer_Position_Command = pos_cmd
         db.outputs.Wheel_Velocity_Command = vel_cmd

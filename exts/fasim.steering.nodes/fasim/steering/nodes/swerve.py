@@ -22,16 +22,42 @@ def _angle_diff(target, reference):
     return _wrap_to_pi(target - reference)
 
 
-def _pick_steer_and_wheel_speed(raw_angle, speed, ref_angle, flip_hysteresis=0.0):
+def _pick_steer_and_wheel_speed(
+    raw_angle, speed, ref_angle, flip_hysteresis=0.0, prev_sign=0.0, max_abs=0.0
+):
     a = _wrap_to_pi(raw_angle)
     va = speed
     b = _wrap_to_pi(raw_angle + np.pi)
     vb = -speed
-    da = abs(_angle_diff(a, ref_angle))
-    db = abs(_angle_diff(b, ref_angle))
-    if db < da - flip_hysteresis:
-        return b, vb
-    return a, va
+
+    if max_abs > 0.0:
+        da = abs(a - ref_angle)
+        db = abs(b - ref_angle)
+        candidates = []
+        if abs(a) <= max_abs + 1e-9:
+            candidates.append((a, va, da, 1.0))
+        if abs(b) <= max_abs + 1e-9:
+            candidates.append((b, vb, db, -1.0))
+        if not candidates:
+            return (a, va) if abs(a) <= abs(b) else (b, vb)
+        if len(candidates) == 1:
+            return candidates[0][0], candidates[0][1]
+        cand_a, cand_b = candidates[0], candidates[1]
+    else:
+        da = abs(_angle_diff(a, ref_angle))
+        db = abs(_angle_diff(b, ref_angle))
+        cand_a = (a, va, da, 1.0)
+        cand_b = (b, vb, db, -1.0)
+
+    if prev_sign != 0.0 and flip_hysteresis > 0.0:
+        keep, switch = (cand_a, cand_b) if prev_sign > 0.0 else (cand_b, cand_a)
+        if switch[2] < keep[2] - flip_hysteresis:
+            return switch[0], switch[1]
+        return keep[0], keep[1]
+
+    if cand_b[2] < cand_a[2]:
+        return cand_b[0], cand_b[1]
+    return cand_a[0], cand_a[1]
 
 
 def _align_scale(err, full, zero):
@@ -59,6 +85,9 @@ class SwerveMemory:
         self.held_vx = 0.0
         self.held_vy = 0.0
         self.held_omega = 0.0
+        self.cmd_filt = np.zeros(3)
+        self.cmd_slew = np.zeros(3)
+        self.prev_wheel_cmd = np.zeros(4)
 
 
 def _custom_geometry(wheel_xy, steer_joints, wheel_joints):
@@ -97,6 +126,11 @@ def compute_swerve(
     align_full: float = 0.0,
     align_zero: float = 0.0,
     flip_hysteresis: float = 0.0,
+    max_steer_angle: float = 0.0,
+    cmd_tau: float = 0.0,
+    linear_accel: float = 0.0,
+    angular_accel: float = 0.0,
+    wheel_accel: float = 0.0,
 ):
     """Return steer positions, wheel velocities, steer joint names, wheel joint names."""
     wheels, steer_names, wheel_names = _custom_geometry(wheel_xy, steer_joints, wheel_joints)
@@ -104,7 +138,8 @@ def compute_swerve(
         pos_cmd, vel_cmd = _compute_hold_steer(
             memory, vx, vy, omega_cmd, linear_gain, angular_gain, flip_vel_scale, dt, msg_count,
             wheels, steer_slew, command_timeout, linear_deadband, angular_deadband,
-            align_full, align_zero, flip_hysteresis,
+            align_full, align_zero, flip_hysteresis, max_steer_angle, cmd_tau,
+            linear_accel, angular_accel, wheel_accel,
         )
     else:
         pos_cmd, vel_cmd = _compute_snap_steer(
@@ -159,7 +194,8 @@ def _compute_snap_steer(memory, vx, vy, omega_cmd, linear_gain, angular_gain, fl
 def _compute_hold_steer(
     memory, vx_in, vy_in, omega_in, linear_gain, angular_gain, flip_vel_scale, dt, msg_count,
     wheels, slew_rad_s, command_timeout, linear_deadband, angular_deadband,
-    align_full, align_zero, flip_hysteresis,
+    align_full, align_zero, flip_hysteresis, max_steer_angle, cmd_tau,
+    linear_accel, angular_accel, wheel_accel,
 ):
     flip_vel_scale = max(0.0, min(1.0, float(flip_vel_scale)))
     dt = float(dt or 0.0)
@@ -189,6 +225,24 @@ def _compute_hold_steer(
         vy = memory.held_vy
         omega_cmd = memory.held_omega
 
+    cmd = np.array([vx, vy, omega_cmd], dtype=float)
+    tau = float(cmd_tau)
+    if tau > 0.0:
+        memory.cmd_filt += (1.0 - np.exp(-dt / tau)) * (cmd - memory.cmd_filt)
+    else:
+        memory.cmd_filt[:] = cmd
+    if float(linear_accel) > 0.0:
+        lin_step = float(linear_accel) * dt
+        memory.cmd_slew[:2] += np.clip(memory.cmd_filt[:2] - memory.cmd_slew[:2], -lin_step, lin_step)
+    else:
+        memory.cmd_slew[:2] = memory.cmd_filt[:2]
+    if float(angular_accel) > 0.0:
+        ang_step = float(angular_accel) * dt
+        memory.cmd_slew[2] += np.clip(memory.cmd_filt[2] - memory.cmd_slew[2], -ang_step, ang_step)
+    else:
+        memory.cmd_slew[2] = memory.cmd_filt[2]
+    vx, vy, omega_cmd = float(memory.cmd_slew[0]), float(memory.cmd_slew[1]), float(memory.cmd_slew[2])
+
     if np.linalg.norm([vx, vy]) < float(linear_deadband) and abs(omega_cmd) < float(angular_deadband):
         vx = 0.0
         vy = 0.0
@@ -198,6 +252,7 @@ def _compute_hold_steer(
     pos_cmd = np.zeros(4)
     vel_cmd = np.zeros(4)
     stopped = abs(vx) < _SPEED_EPS and abs(vy) < _SPEED_EPS and abs(omega_cmd) < _SPEED_EPS
+    max_abs = float(max_steer_angle)
 
     for i in range(4):
         x_i, y_i = wheels[i]
@@ -210,8 +265,12 @@ def _compute_hold_steer(
             vel_cmd[i] = 0.0
         else:
             ref = memory.steer_actual[i] if memory.has_prev_steer else 0.0
+            prev_sign = float(np.sign(memory.prev_vel_unscaled[i]))
             pos_cmd[i], vel_cmd[i] = _pick_steer_and_wheel_speed(
-                angle, speed, ref, flip_hysteresis=float(flip_hysteresis)
+                angle, speed, ref,
+                flip_hysteresis=float(flip_hysteresis),
+                prev_sign=prev_sign,
+                max_abs=max_abs,
             )
             if memory.has_prev_steer:
                 previous = memory.prev_vel_unscaled[i]
@@ -229,16 +288,27 @@ def _compute_hold_steer(
     max_step = np.pi if slew <= 0.0 else slew * dt
     aligns = np.ones(4)
     for i in range(4):
-        err = _angle_diff(pos_cmd[i], memory.steer_actual[i])
-        memory.steer_actual[i] = _wrap_to_pi(memory.steer_actual[i] + np.clip(err, -max_step, max_step))
-        aligns[i] = _align_scale(
-            _angle_diff(pos_cmd[i], memory.steer_actual[i]), float(align_full), float(align_zero)
-        )
+        if max_abs > 0.0:
+            err = pos_cmd[i] - memory.steer_actual[i]
+            memory.steer_actual[i] = float(
+                np.clip(memory.steer_actual[i] + np.clip(err, -max_step, max_step), -max_abs, max_abs)
+            )
+            align_err = pos_cmd[i] - memory.steer_actual[i]
+        else:
+            err = _angle_diff(pos_cmd[i], memory.steer_actual[i])
+            memory.steer_actual[i] = _wrap_to_pi(memory.steer_actual[i] + np.clip(err, -max_step, max_step))
+            align_err = _angle_diff(pos_cmd[i], memory.steer_actual[i])
+        aligns[i] = _align_scale(align_err, float(align_full), float(align_zero))
     if stopped:
         vel_cmd[:] = 0.0
     else:
         vel_cmd *= float(np.min(aligns))
         vel_cmd[:] *= float(linear_gain)
+
+    if float(wheel_accel) > 0.0:
+        max_dv = float(wheel_accel) * dt
+        vel_cmd = memory.prev_wheel_cmd + np.clip(vel_cmd - memory.prev_wheel_cmd, -max_dv, max_dv)
+    memory.prev_wheel_cmd = vel_cmd.copy()
 
     memory.prev_vel_unscaled = ik_vel
     memory.prev_pos_cmd = pos_cmd.copy()
