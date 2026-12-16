@@ -111,6 +111,14 @@ def _build_argv(db: og.Database) -> tuple[list[str], str]:
     if not robot:
         targets = db.inputs.targetPrim
         robot = _robot_from_prim(str(targets[0]) if targets else "")
+    if not robot:
+        abi_node = getattr(db, "abi_node", None)
+        get_prim_path = getattr(abi_node, "get_prim_path", None)
+        if callable(get_prim_path):
+            try:
+                robot = _robot_from_prim(str(get_prim_path() or ""))
+            except Exception:
+                robot = ""
 
     argv = ["ros2", "launch", package, launch_file]
     if robot:

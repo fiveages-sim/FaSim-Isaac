@@ -1,0 +1,65 @@
+{
+    "fasim.ros2.nodes.SurfaceGripperBridge": {
+        "version": 1,
+        "language": "python",
+        "description": "Bridges Isaac Sim IsaacSurfaceGripper prims under targetPrim to ROS 2 suction_controller topics (target_command Int32 0=close/1=open, is_gripped Bool, gripped_objects String).",
+        "uiName": "FaSim Surface Gripper Bridge",
+        "inputs": {
+            "execIn": {
+                "type": "execution",
+                "description": "Playback tick. Discovers grippers once on Play and steps ROS 2 commands/status each frame."
+            },
+            "enabled": {
+                "type": "bool",
+                "default": true,
+                "description": "Enable/disable the surface gripper ROS 2 bridge."
+            },
+            "targetPrim": {
+                "type": "target",
+                "description": "Robot root prim whose subtree is scanned for IsaacSurfaceGripper prims."
+            },
+            "namespace": {
+                "type": "string",
+                "default": "",
+                "description": "Multi-robot ROS 2 namespace prefix (empty = global)."
+            },
+            "leftControllerName": {
+                "type": "string",
+                "default": "left_suction_controller",
+                "description": "Controller topic prefix for left-side suction grippers."
+            },
+            "rightControllerName": {
+                "type": "string",
+                "default": "right_suction_controller",
+                "description": "Controller topic prefix for right-side suction grippers."
+            },
+            "singleControllerName": {
+                "type": "string",
+                "default": "suction_controller",
+                "description": "Controller topic prefix for single-arm or unclassified suction grippers."
+            },
+            "publishStatus": {
+                "type": "bool",
+                "default": true,
+                "description": "Publish is_gripped (Bool) and gripped_objects (String JSON list) status topics."
+            }
+        },
+        "outputs": {
+            "execOut": {
+                "type": "execution",
+                "description": "Execution output."
+            },
+            "discoveredGrippers": {
+                "type": "string",
+                "description": "Comma-separated IsaacSurfaceGripper prim paths discovered under targetPrim."
+            }
+        },
+        "state": {
+            "configured": {
+                "type": "bool",
+                "default": false,
+                "description": "True after Play-time discovery/setup has completed; cleared on Stop."
+            }
+        }
+    }
+}

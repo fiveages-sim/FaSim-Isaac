@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -73,6 +74,7 @@ def _read_variant_selection(prim_path: str, variant_set: str) -> str:
 _EE_TYPE_CASE_PRESERVE = frozenset(
     {"AG2F90-C", "AG2F90-C-Soft", "AG2F120S", "robotiq85"}
 )
+_SIDE_TOKEN_RE = re.compile(r"[^a-z0-9]+")
 
 
 def _ee_type_key(selection: str) -> str:
@@ -89,6 +91,54 @@ def _ee_type_key(selection: str) -> str:
     if name in _EE_TYPE_CASE_PRESERVE:
         return name
     return name.lower()
+
+
+def _classify_ee_joint_side(joint_path: str, joint_name: str, scope_path: str) -> str:
+    """Classify a USD EE joint as ``left``, ``right``, or ``single``."""
+    norm_joint = (joint_path or "").rstrip("/")
+    norm_scope = (scope_path or "").rstrip("/")
+    if norm_scope and (
+        norm_joint == norm_scope or norm_joint.startswith(norm_scope + "/")
+    ):
+        rel = norm_joint[len(norm_scope) :].lstrip("/")
+    else:
+        rel = norm_joint.lstrip("/")
+
+    for segment in rel.split("/"):
+        tokens = {tok for tok in _SIDE_TOKEN_RE.split(segment.lower()) if tok}
+        has_left = "left" in tokens
+        has_right = "right" in tokens
+        if has_left and not has_right:
+            return "left"
+        if has_right and not has_left:
+            return "right"
+
+    name_l = (joint_name or "").lower()
+    if name_l.startswith("left_"):
+        return "left"
+    if name_l.startswith("right_"):
+        return "right"
+    return "single"
+
+
+def _usd_ee_joint_sides(prim_path: str) -> set[str] | None:
+    """Return EE joint sides present in USD under ``prim_path``, or None if stage unavailable."""
+    try:
+        import omni.usd
+
+        stage = omni.usd.get_context().get_stage()
+        if stage is None:
+            return None
+        scope = _synth_joint_scope_path(stage, prim_path)
+        return {
+            _classify_ee_joint_side(str(prim.GetPath()), prim.GetName(), scope)
+            for prim in _iter_usd_ee_joint_prims(stage, scope)
+        }
+    except Exception as exc:
+        carb.log_warn(
+            f"ROS2ControlLaunch: USD EE joint side scan failed under {prim_path!r}: {exc}"
+        )
+        return None
 
 
 def _variant_search_roots(prim_path: str) -> list[str]:
@@ -257,6 +307,26 @@ def _resolve_ee_launch_types(
         )
         return type_input, "", "", bool(enable_gripper_input)
 
+    # Filter out passive / non-joint USD EEs (e.g. hook_type1, suction cups) by
+    # checking whether that side actually has Revolute/Prismatic EE joints in USD.
+    ee_sides = _usd_ee_joint_sides(prim_path)
+    if ee_sides is not None:
+        if ee and not left and not right and not ee_sides:
+            carb.log_info(
+                f"ROS2ControlLaunch: no USD EE joints under {prim_path!r}; treating EE={ee!r} as empty"
+            )
+            ee = ""
+        if left and "left" not in ee_sides:
+            carb.log_info(
+                f"ROS2ControlLaunch: no USD left EE joints under {prim_path!r}; treating left EE={left!r} as empty"
+            )
+            left = ""
+        if right and "right" not in ee_sides:
+            carb.log_info(
+                f"ROS2ControlLaunch: no USD right EE joints under {prim_path!r}; treating right EE={right!r} as empty"
+            )
+            right = ""
+
     # Single-arm ``EE`` → ``type``.
     if ee and not left and not right:
         carb.log_info(f"ROS2ControlLaunch: EE={ee!r} → type={ee!r} enableGripper=True")
@@ -316,6 +386,44 @@ def _synth_joint_scope_path(stage, prim_path: str) -> str:
             continue
         if not str(jp.GetPath()).startswith(art_prefix):
             return str(parent.GetPath())
+    return prim_path
+
+
+def _cm_articulation_path(stage, prim_path: str) -> str:
+    """Path handed to IsaacSimSystem / Ros2ControlManager for createArticulationView.
+
+    Both PhysX and Newton tensor backends require the prim carrying
+    ArticulationRootAPI (e.g. CR5 ``…/root_joint``), rather than a parent robot Xform.
+    """
+    if stage is None:
+        return prim_path
+    try:
+        from isaacsim.core.simulation_manager import SimulationManager
+
+        engine = str(SimulationManager.get_active_physics_engine() or "")
+    except Exception:
+        engine = ""
+    from pxr import Usd, UsdPhysics
+
+    prim = stage.GetPrimAtPath(prim_path)
+    if not prim or not prim.IsValid():
+        return prim_path
+
+    def _is_root(p):
+        if p.HasAPI(UsdPhysics.ArticulationRootAPI):
+            return True
+        return engine == "newton" and "NewtonArticulationRootAPI" in p.GetAppliedSchemas()
+
+    if _is_root(prim):
+        return prim_path
+    roots = [str(p.GetPath()) for p in Usd.PrimRange(prim) if p != prim and _is_root(p)]
+    if len(roots) == 1:
+        carb.log_info(
+            f"ROS2ControlLaunch: ArtRoot {prim_path!r} -> {roots[0]!r} (engine={engine!r})"
+        )
+        return roots[0]
+    if len(roots) > 1:
+        carb.log_warn(f"ROS2ControlLaunch: multiple ArtRoots under {prim_path!r}: {roots}; keeping target")
     return prim_path
 
 
@@ -1011,34 +1119,83 @@ def _sanitize_urdf_joint_limits(
 def _isaac_physics_update_rate_hz() -> int:
     """Read physics Hz from the stage PhysicsScene (PhysX / Newton timeStepsPerSecond)."""
     try:
+        from isaacsim.core.simulation_manager import SimulationManager
+
+        engine = str(SimulationManager.get_active_physics_engine() or "")
+    except Exception:
+        engine = ""
+
+    def _authored(prim, name: str):
+        attr = prim.GetAttribute(name)
+        if attr and attr.HasAuthoredValue():
+            return attr.Get()
+        return None
+
+    try:
         import omni.usd
         from pxr import UsdPhysics
 
         stage = omni.usd.get_context().get_stage()
         if stage is not None:
-            for prim in stage.Traverse():
-                if not prim.IsA(UsdPhysics.Scene):
-                    continue
+            scene_prims = [prim for prim in stage.Traverse() if prim.IsA(UsdPhysics.Scene)]
+            if engine == "newton":
+                if not scene_prims:
+                    carb.log_warn(
+                        "ROS2ControlLaunch: no UsdPhysics.Scene prim found under Newton; "
+                        "defaulting to 1000 Hz"
+                    )
+                    return 1000
+                prim = scene_prims[0]
+                newton_val = _authored(prim, "newton:timeStepsPerSecond")
+                if newton_val is not None and int(newton_val) > 0:
+                    steps = int(newton_val)
+                    carb.log_info(
+                        f"ROS2ControlLaunch: PhysicsScene {prim.GetPath()} "
+                        f"newton:timeStepsPerSecond={steps}"
+                    )
+                    return steps
+                mjc_ts = _authored(prim, "mjc:option:timestep")
+                if mjc_ts is not None and float(mjc_ts) > 0.0:
+                    steps = int(round(1.0 / float(mjc_ts)))
+                    if steps > 0:
+                        carb.log_info(
+                            f"ROS2ControlLaunch: PhysicsScene {prim.GetPath()} "
+                            f"mjc:option:timestep={mjc_ts} -> {steps} Hz"
+                        )
+                        return steps
+                physx_val = _authored(prim, "physxScene:timeStepsPerSecond")
+                if physx_val is not None and int(physx_val) > 0:
+                    steps = int(physx_val)
+                    carb.log_info(
+                        f"ROS2ControlLaunch: PhysicsScene {prim.GetPath()} "
+                        f"physxScene:timeStepsPerSecond={steps}"
+                    )
+                    return steps
+                carb.log_info(
+                    f"ROS2ControlLaunch: PhysicsScene {prim.GetPath()} has no authored rate; "
+                    "Newton default 1000 Hz"
+                )
+                return 1000
+
+            for prim in scene_prims:
                 # PhysX: physxScene:timeStepsPerSecond
-                physx_attr = prim.GetAttribute("physxScene:timeStepsPerSecond")
-                if physx_attr and physx_attr.HasValue():
-                    steps = int(physx_attr.Get() or 0)
-                    if steps > 0:
-                        carb.log_info(
-                            f"ROS2ControlLaunch: PhysicsScene {prim.GetPath()} "
-                            f"physxScene:timeStepsPerSecond={steps}"
-                        )
-                        return steps
+                physx_val = _authored(prim, "physxScene:timeStepsPerSecond")
+                if physx_val is not None and int(physx_val) > 0:
+                    steps = int(physx_val)
+                    carb.log_info(
+                        f"ROS2ControlLaunch: PhysicsScene {prim.GetPath()} "
+                        f"physxScene:timeStepsPerSecond={steps}"
+                    )
+                    return steps
                 # Newton: newton:timeStepsPerSecond
-                newton_attr = prim.GetAttribute("newton:timeStepsPerSecond")
-                if newton_attr and newton_attr.HasValue():
-                    steps = int(newton_attr.Get() or 0)
-                    if steps > 0:
-                        carb.log_info(
-                            f"ROS2ControlLaunch: PhysicsScene {prim.GetPath()} "
-                            f"newton:timeStepsPerSecond={steps}"
-                        )
-                        return steps
+                newton_val = _authored(prim, "newton:timeStepsPerSecond")
+                if newton_val is not None and int(newton_val) > 0:
+                    steps = int(newton_val)
+                    carb.log_info(
+                        f"ROS2ControlLaunch: PhysicsScene {prim.GetPath()} "
+                        f"newton:timeStepsPerSecond={steps}"
+                    )
+                    return steps
     except Exception as exc:
         carb.log_warn(f"ROS2ControlLaunch: PhysicsScene rate read failed: {exc}")
 
@@ -1689,6 +1846,9 @@ def _kick_emit(db: og.Database, state: OgnROS2ControlLaunchInternalState) -> boo
             and not _atm_env_disabled()
         )
         arms = str(getattr(db.inputs, "arms", "") or "").strip()
+        import omni.usd
+
+        art_path = _cm_articulation_path(omni.usd.get_context().get_stage(), prim_path)
         cmd, env = _build_emit_popen_args(
             robot=robot,
             robot_type=robot_type,
@@ -1702,7 +1862,7 @@ def _kick_emit(db: og.Database, state: OgnROS2ControlLaunchInternalState) -> boo
             right_type=right_type,
             enable_arms_target_manager=enable_atm,
             arms=arms,
-            isaac_prim_path=prim_path,
+            isaac_prim_path=art_path,
             info_file=str(getattr(db.inputs, "infoFile", "") or "").strip(),
         )
         state.launch_emit(cmd, env)
@@ -1815,6 +1975,7 @@ def _install_controller_manager(
     # Keep ArtRoot for createArticulationView; joint scope may be the robot Xform
     # when DOFs are siblings (W2). Used only for USD EE discovery / reemit.
     joint_scope = _synth_joint_scope_path(stage, prim_path)
+    art_path = _cm_articulation_path(stage, prim_path)
     if joint_scope != prim_path:
         carb.log_info(
             f"ROS2ControlLaunch: USD joint scope {prim_path!r} → {joint_scope!r} "
@@ -1829,12 +1990,12 @@ def _install_controller_manager(
         if plugin == "isaacsim_ros2_control/IsaacSimSystem":
             isaac_blocks += 1
             for param in rc.findall("hardware/param"):
-                if param.get("name") == "prim_path" and (param.text or "").strip() != prim_path:
+                if param.get("name") == "prim_path" and (param.text or "").strip() != art_path:
                     carb.log_warn(
                         "ROS2ControlLaunch: rewriting IsaacSimSystem prim_path "
-                        f"{(param.text or '').strip()!r} → {prim_path!r}"
+                        f"{(param.text or '').strip()!r} → {art_path!r}"
                     )
-                    param.text = prim_path
+                    param.text = art_path
         for jel in rc.findall("joint"):
             name = jel.get("name")
             if name:
@@ -1939,7 +2100,7 @@ def _install_controller_manager(
 
     def _build_fixed(stage_arg, target, sensor_overlay_urdf_path=None):
         # Prefer emit xacro; fall back to live synth only for unexpected targets.
-        if str(target) in (prim_path, joint_scope) and sensor_overlay_urdf_path is None:
+        if str(target) in (prim_path, joint_scope, art_path) and sensor_overlay_urdf_path is None:
             return cm_urdf
         carb.log_warn(
             f"ROS2ControlLaunch: unexpected build_full_urdf target={target!r}; "
@@ -1961,7 +2122,7 @@ def _install_controller_manager(
         # CM while node state is fresh (_prim_path empty). Tear down any
         # stale registration before setup so we never hit "already registered".
         try:
-            Ros2ControlManager.teardown(prim_path)
+            Ros2ControlManager.teardown(art_path)
         except Exception:
             pass
         # isaac_sim / IsaacSimSystem always follows Isaac /clock (仿真时钟).
@@ -1973,7 +2134,7 @@ def _install_controller_manager(
                 "hardware=isaac_sim (ControllerManager requires /clock)"
             )
         Ros2ControlManager.setup(
-            prim_path=prim_path,
+            prim_path=art_path,
             controller_config=yaml_path,
             urdf_path=None,
             namespace=namespace,
@@ -1983,7 +2144,7 @@ def _install_controller_manager(
     finally:
         _cm_mod.build_full_urdf = _orig_cm
         _urdf_synth.build_full_urdf = _orig_synth
-    state._prim_path = prim_path
+    state._prim_path = art_path
 
     if bool(getattr(db.inputs, "publishRobotDescription", True)):
         # Same xacro feeds CM and /robot_description — no second TopicBased reload.

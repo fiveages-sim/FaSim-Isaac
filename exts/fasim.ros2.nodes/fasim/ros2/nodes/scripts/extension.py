@@ -6,6 +6,7 @@ import omni.ext
 import omni.kit.app
 
 from fasim.ros2.nodes.library_path import ensure_isaac_ros2_library_path
+from fasim.ros2.nodes.prim_service import PrimServiceManager, is_prim_service_enabled
 
 
 def _configure_newton_mjwarp_limits() -> None:
@@ -25,6 +26,9 @@ def _configure_newton_mjwarp_limits() -> None:
     settings = carb.settings.get_settings()
     target_nconmax = int(settings.get("/exts/fasim.ros2.nodes/newton_nconmax") or 2048)
     target_njmax = int(settings.get("/exts/fasim.ros2.nodes/newton_njmax") or 8192)
+    target_rigid_contact_max = int(
+        settings.get("/exts/fasim.ros2.nodes/newton_rigid_contact_max") or 0
+    )
 
     cfg = newton_ext.get_newton_config() or NewtonConfig()
     solver_cfg = getattr(cfg, "solver_cfg", None)
@@ -44,11 +48,21 @@ def _configure_newton_mjwarp_limits() -> None:
         solver_cfg.nconmax = new_nconmax
         solver_cfg.njmax = new_njmax
 
+    collision_cfg = getattr(cfg, "collision_cfg", None)
+    if collision_cfg is not None:
+        cur_rcm = int(getattr(collision_cfg, "rigid_contact_max", None) or 0)
+        # Newton MuJoCo requires contacts.rigid_contact_max >= naconmax (nconmax * worlds; single world here).
+        new_rcm = max(cur_rcm, int(cfg.solver_cfg.nconmax or 0), target_rigid_contact_max)
+        if new_rcm != cur_rcm:
+            collision_cfg.rigid_contact_max = new_rcm
+            changed = True
+
     if changed:
         newton_ext.configure_newton(cfg)
         msg = (
             f"[fasim.ros2.nodes] Configured Newton MJWarp limits: "
-            f"nconmax={cfg.solver_cfg.nconmax}, njmax={cfg.solver_cfg.njmax}"
+            f"nconmax={cfg.solver_cfg.nconmax}, njmax={cfg.solver_cfg.njmax}, "
+            f"rigid_contact_max={getattr(cfg.collision_cfg, 'rigid_contact_max', None)}"
         )
         carb.log_info(msg)
         print(msg, flush=True)
@@ -93,11 +107,20 @@ async def _open_startup_usd(usd_path: str, *, autoplay: bool = False) -> None:
 class PublicExtension(omni.ext.IExt):
     def on_startup(self, ext_id):
         self._startup_usd_task = None
+        self._prim_service = None
         # OmniGraph scans this extension for .ogn files when the module loads.
         ensure_isaac_ros2_library_path()
         _configure_newton_mjwarp_limits()
 
         settings = carb.settings.get_settings()
+        if is_prim_service_enabled(settings):
+            try:
+                mgr = PrimServiceManager()
+                if mgr.start():
+                    self._prim_service = mgr
+            except Exception as exc:
+                carb.log_warn(f"[fasim.ros2.nodes] Failed to start PrimServiceManager: {exc}")
+
         startup_usd = os.environ.get("FASIM_STARTUP_USD", "").strip()
         if not startup_usd:
             startup_usd = str(settings.get("/exts/fasim.ros2.nodes/startup_usd") or "").strip()
@@ -114,6 +137,14 @@ class PublicExtension(omni.ext.IExt):
         return
 
     def on_shutdown(self):
+        prim_service = getattr(self, "_prim_service", None)
+        if prim_service is not None:
+            try:
+                prim_service.stop()
+            except Exception as exc:
+                carb.log_warn(f"[fasim.ros2.nodes] Failed to stop PrimServiceManager: {exc}")
+        self._prim_service = None
+
         task = getattr(self, "_startup_usd_task", None)
         if task is not None and not task.done():
             task.cancel()
