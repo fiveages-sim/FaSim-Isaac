@@ -31,7 +31,7 @@ USD_LIBS="$HOME/isaacsim/extscache/omni.usd.libs-"*".lx64.r.cp312"
 USD_LIBS=$(echo "$HOME"/isaacsim/extscache/omni.usd.libs-*-lx64.r.cp312 | awk '{print $1}')
 export PYTHONPATH="$USD_LIBS${PYTHONPATH:+:$PYTHONPATH}"
 export LD_LIBRARY_PATH="$USD_LIBS/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-"$HOME/isaacsim/kit/python/bin/python3" .cursor/skills/fasim-usd-bake-scale/scripts/bake_scale.py <asset.usd>
+"$HOME/isaacsim/kit/python/bin/python3" .agents/skills/fasim-usd-bake-scale/scripts/bake_scale.py <asset.usd>
 ```
 
 脚本：[`scripts/bake_scale.py`](scripts/bake_scale.py)（`--dry-run` 只报告；默认原地保存）。
