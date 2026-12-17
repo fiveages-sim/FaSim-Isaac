@@ -396,6 +396,8 @@ Dual room acceptance (`environment/.../G1D/dual/room.usda`, ATM off OK):
 | `dlopen … libtracetools.so: cannot open shared object file` / ocs2_wbc load fail | `./run.sh` must use `FASIM_FULL_HOST_ROS=1` (keep `/opt/ros` on LD) + exclude pink. Do **not** strip underlay LD. `ensure_isaac_ros2_library_path` keeps ws `lib/` before `/opt/ros` so apt `libocs2_*` cannot shadow |
 | apt `libocs2_*.so` shadows workspace (pinocchio SONAME mismatch) | Overlay-first LD; or remove apt ocs2 packages. Workspace sourced ⇒ its `install/*/lib` must precede `/opt/ros/*/lib` |
 | W2 `inputs:robot` empty + `Robot=none` | Set `Robot=fiveages_w2` or `fiveages_w2r`, or hardcode `inputs:robot` |
+| `Head target rejected: Head feedback outside measured tolerance` (MoveJ, non-W2 e.g. Galbot S1) | `StateMoveJ::loadHeadCouplingConfig()` auto-enables W2's hardcoded `pitch_lower = -23° (-0.4014 rad)` whenever a controller owns `head_joint1`+`head_joint2`. Set `head_coupling: { enabled: false }` under both `ocs2_wbc_controller` and `head_controller` in `ros2_controllers.yaml` |
+| Passive EE / suction (`hook`, `suction`) breaks `joint_state_broadcaster` | Do not pass unsupported passive EE types to `robot_common_launch`; detect actual actuated joints from USD on the Isaac side (`empty` fallback), and keep suction outside `ros2_control` (`suction_controller` naming) |
 
 ## 关节限速：URDF ↔ USD 对齐
 
@@ -411,6 +413,7 @@ Dual room acceptance (`environment/.../G1D/dual/room.usda`, ATM off OK):
 
 - `USDA-OCS2-PhysX-Mujoco` — articulation / Physics variants / DiffDrive
 - `fasim-dexhand-asset` — EE Assembler + PhysX hand baseline
+- `fasim-project-motion-generation` — `fa-project-usd` multi-robot task layout, WBC `world`/`base_link` frames, hook-gripper carry/place & Nav2 waypoints
 - robot_common_launch: `prepare_arms_target_manager_parameters`, `parse_task_info`
 
 ## 8. NavigationLaunch (Nav2 on Play)
@@ -435,7 +438,9 @@ Rules that bite:
 
 - Pass **only** arguments the launch file declares (`navigation_isaac_gt.launch.py` rejects unknown `k:=v`). Extra args go through `inputs:extraArgs`, space separated.
 - `map->world` is a fixed identity TF in that launch: the occupancy map must be drawn in USD world coordinates. Otherwise add your own offset TF and set `publish_map_world_tf=0`.
-- Nav2 needs `/clock`; `ROS=fiveages` already publishes it (`PublishClock` in `ROS_Control`). Keep `use_sim_time=1`.
+- `Nav2` needs `/clock`; `ROS=fiveages` already publishes it (`PublishClock` in `ROS_Control`). Keep `use_sim_time=1`.
 - `ROS=fiveages` also pushes chassis `ROS=enable`, which owns `cmd_vel` / `/odom` / `world→odom→<baseFrame>` (`<baseFrame>` from the loaded info); do not start a second odom source.
 - `robot` empty → node reads the `Robot` variant from `targetPrim` ancestors (`robot` legacy alias → `fiveages_w2`).
+- **Clearance vs `inflation_radius` / MPPI tuning:** check `local/global inflation_radius` against actual footprint-to-pallet/shelf clearance (`inflation_radius > clearance` causes `CostCritic` repulsion stalls near the goal; e.g. Galbot S1 `port7` 0.47 m clearance → `0.42 / 0.40 m`, `CostCritic.near_goal_distance: 0.35`). Add `FollowPathPrecise` switch in BT at `tolerance="0.55"`, tune `stopped_goal_checker` (`0.07 / 0.08`, stopped vel `0.08 / 0.10`), and match MPPI accel (`ax/ay/az`) to `SwerveController`.
+- **Waypoint orientation trap:** `NavigateThroughPoses` BT uses `<RemovePassedGoals radius="0.60"/>` (drops goals by XY distance alone and ignores intermediate `yaw`). For a 180° turnaround while carrying a box away from racks, use sequential stop-and-orient waypoints (`via_offsets` + `via_mode: waypoints` in `nav.navigate_to_object`), not `NavigateThroughPoses`.
 

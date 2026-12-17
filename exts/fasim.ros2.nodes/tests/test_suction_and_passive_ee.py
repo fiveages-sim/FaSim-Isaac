@@ -139,6 +139,24 @@ def test_classify_ee_joint_side(ctrl_launch_mod, joint_path, joint_name, scope_p
     assert ctrl_launch_mod._classify_ee_joint_side(joint_path, joint_name, scope_path) == expected
 
 
+def test_resolve_robot_name_from_robot_variant(ctrl_launch_mod, monkeypatch):
+    selections = {
+        "/World/FiveAges_W2": "robot",
+        "/World/FiveAges_S2": "robot",
+        "/World/FiveAges_S2R": "fiveages_s2r",
+    }
+    monkeypatch.setattr(
+        ctrl_launch_mod,
+        "_read_variant_selection",
+        lambda path, _variant_set: selections.get(path, ""),
+    )
+
+    assert ctrl_launch_mod._resolve_robot_name("/World/FiveAges_W2/base_link", "") == "fiveages_w2"
+    assert ctrl_launch_mod._resolve_robot_name("/World/FiveAges_S2/root_joint", "") == "fiveages_s2"
+    assert ctrl_launch_mod._resolve_robot_name("/World/FiveAges_S2R/root_joint", "") == "fiveages_s2r"
+    assert ctrl_launch_mod._resolve_robot_name("/World/FiveAges_S2/root_joint", "custom_robot") == "custom_robot"
+
+
 @pytest.mark.parametrize(
     "variants,type_input,ee_sides,expected",
     [

@@ -772,7 +772,7 @@ def emit(args: argparse.Namespace) -> dict:
 
 
 # Bump when the cached payload schema or the fingerprint inputs change.
-_CACHE_VERSION = 4
+_CACHE_VERSION = 5
 
 # Mesh/texture blobs do not change the xacro text emit writes. Skipping them
 # keeps the per-hit fingerprint walk well under the xacro it replaces.
@@ -893,6 +893,7 @@ def _cache_key(args: argparse.Namespace) -> str:
                 getattr(args, "enable_arms_target_manager", "true")
             ),
             "arms": (getattr(args, "arms", "") or "").strip(),
+            "info_file": (getattr(args, "info_file", "") or "").strip(),
             "isaac_prim_path": (getattr(args, "isaac_prim_path", "") or "").strip(),
             "profile": profile_info,
             "gripper_soft_stop": _soft_stop_env_settings(),

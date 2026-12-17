@@ -162,7 +162,8 @@ def _resolve_robot_name(prim_path: str, robot_input: str) -> str:
     Non-empty ``inputs:robot`` wins (G1D / CR5 hardcode). When empty, walk
     ``prim_path`` and ancestors for a ``Robot`` variant whose name is the
     description package stem (e.g. ``fiveages_w2`` → ``fiveages_w2_description``).
-    Legacy W2 selection ``robot`` maps to ``fiveages_w2``.
+    Legacy ``robot`` selections map by robot root (FiveAges_W2 → fiveages_w2,
+    FiveAges_S2 → fiveages_s2).
     """
     robot_input = (robot_input or "").strip()
     if robot_input:
@@ -170,11 +171,13 @@ def _resolve_robot_name(prim_path: str, robot_input: str) -> str:
 
     path = (prim_path or "").rstrip("/")
     selection = ""
+    variant_host = ""
     seen: set[str] = set()
     while path and path not in seen:
         seen.add(path)
         selection = _read_variant_selection(path, "Robot")
         if selection and selection.strip().lower() != "none":
+            variant_host = path
             break
         parent = path.rsplit("/", 1)[0]
         if not parent or parent == path:
@@ -188,11 +191,12 @@ def _resolve_robot_name(prim_path: str, robot_input: str) -> str:
             f"missing/none under {prim_path!r} (and ancestors). Set inputs:robot "
             "or Robot=fiveages_w2|fiveages_w2r|…"
         )
-    # Legacy FiveAges_W2 IsaacRobotAPI-only selection.
+    # Legacy FiveAges IsaacRobotAPI-only selection.
     if name == "robot":
-        name = "fiveages_w2"
+        host_name = variant_host.rsplit("/", 1)[-1].strip().lower()
+        name = "fiveages_s2" if host_name.startswith("fiveages_s2") else "fiveages_w2"
         carb.log_info(
-            "ROS2ControlLaunch: Robot=robot → fiveages_w2 (legacy alias)"
+            f"ROS2ControlLaunch: Robot=robot → {name} (legacy alias)"
         )
     else:
         carb.log_info(f"ROS2ControlLaunch: inputs:robot empty → Robot={name!r}")
@@ -1849,6 +1853,7 @@ def _kick_emit(db: og.Database, state: OgnROS2ControlLaunchInternalState) -> boo
         import omni.usd
 
         art_path = _cm_articulation_path(omni.usd.get_context().get_stage(), prim_path)
+        info_file = str(getattr(db.inputs, "infoFile", "") or "").strip()
         cmd, env = _build_emit_popen_args(
             robot=robot,
             robot_type=robot_type,
@@ -1863,7 +1868,7 @@ def _kick_emit(db: og.Database, state: OgnROS2ControlLaunchInternalState) -> boo
             enable_arms_target_manager=enable_atm,
             arms=arms,
             isaac_prim_path=art_path,
-            info_file=str(getattr(db.inputs, "infoFile", "") or "").strip(),
+            info_file=info_file,
         )
         state.launch_emit(cmd, env)
     except Exception as exc:
@@ -1874,7 +1879,7 @@ def _kick_emit(db: og.Database, state: OgnROS2ControlLaunchInternalState) -> boo
     pid = state._emit_proc.pid if state._emit_proc is not None else "?"
     carb.log_info(
         f"ROS2ControlLaunch: emit started robot={robot!r} ns={namespace!r} "
-        f"pid={pid} (prep {time.monotonic() - prep_t0:.3f}s)"
+        f"info_file={info_file!r} pid={pid} (prep {time.monotonic() - prep_t0:.3f}s)"
     )
     return True
 
