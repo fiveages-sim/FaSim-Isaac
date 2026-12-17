@@ -18,7 +18,8 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 ./init.sh --check-sdg
 ```
 
-- 先查仓库分支、工作区、递归子模块和本机覆盖。`+` 表示子模块与父仓指针不同。保留未提交内容，不把更新全部仓库或切到 main 当作安装步骤。
+- 新机从 `main` 克隆 FaSim-Isaac 和 lerobot_ros2。按[手册第 1 节](../../../docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)检出锁定的资产提交，W2 另查 robots 内的 Gen2。跳过 FaSim 菜单 1、2 和 `--update`。
+- 已有工作区先查实际分支、SHA、未提交内容及本机覆盖。保留开发分支和本地改动，按需补齐依赖。
 - 需要补装插件时使用 `./init.sh --install-sdg`，然后重启 Isaac。该命令同时安装舵轮、内置 ROS2 Control 和 SDG 扩展。菜单 5 还更改启动环境与脚本授权，按实际需要选用。
 - 正式入口为 `exts/fasim.replicator.sdg/scripts/sdg.sh`。先查 `configure --show`，核对同一数据根、runtime 目录和编排仓库。静态检查不能证明扩展在线，启动后用 `doctor` 核对 socket。
 

@@ -41,16 +41,28 @@ SDG=./exts/fasim.replicator.sdg/scripts/sdg.sh
 
 ## 仓库与仿真环境初始化
 
-### 1. 克隆主仓库
+### 1. 新机克隆与 SDG 资产初始化
 
-常规开发从 `main` 开始。部署 SDG 前先按[手册第 1 节](docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)分别确认 FaSim 和 lerobot_ros2 的版本。若 FaSim 主线还没有 `./init.sh --install-sdg`，请使用手册列出的配套分支。
+两个父仓均用 `main`。下列命令适用于新电脑，已有仓库先查看 `git status -sb` 和本机配置。仅安装 Isaac 插件时只需 FaSim 仓库和上面的插件安装命令。
 
 ```bash
-git clone -b "${FASIM_REF:-main}" git@github.com:fiveages-sim/FaSim-Isaac.git
-cd FaSim-Isaac
+cd ~
+git lfs install
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/FaSim-Isaac.git
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
+cd ~/FaSim-Isaac
+git submodule update --init --checkout -- robots environment/fiveages_env environment/fa-project-usd
+git submodule status -- robots environment/fiveages_env environment/fa-project-usd
 ```
 
-复现 SDG 任务时，按手册第 1.2 节初始化父仓锁定的资产提交。下面的菜单 1、2 用于跟踪分支，可能改变已验证的资产版本。
+W2 还需在 FaSim 根目录执行以下命令。
+
+```bash
+git -C robots submodule update --init --checkout -- humanoid/FiveAges/Gen2
+git -C robots submodule status -- humanoid/FiveAges/Gen2
+```
+
+**资产保留上一级仓库指定的提交。** 子模块处于 detached HEAD 属正常情况。新机部署跳过下面的菜单 1、2 及 `--update`，避免跟随资产仓库的分支更新。按[手册第 1、2 节](docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)复核提交，并准备运控和编排环境。
 
 ### 2. 运行初始化脚本
 
@@ -121,7 +133,7 @@ cd FaSim-Isaac
 
 重新选择后可写入 `config/fa_sim.local.conf` 作为下次默认。
 
-非交互示例：
+以下为通用启动示例。SDG 任务按上方「运行第一轮」的顺序启动，先确认 PhysX，再打开场景。
 
 ```bash
 ./run.sh -y --physics physx --cpu auto --ros-ws ~/ros2_ws
@@ -141,7 +153,7 @@ cd FaSim-Isaac
 | `config/fa_sim.local.conf` | 本机覆盖（gitignore）：交互保存或手改 |
 
 ```bash
-cp config/fa_sim.local.template.conf config/fa_sim.local.conf
+cp -n config/fa_sim.local.template.conf config/fa_sim.local.conf
 # 编辑 ISAACSIM_DIR / RUN_PHYSICS_BACKEND / RUN_ROS2_WS 等
 ```
 
@@ -151,7 +163,7 @@ cp config/fa_sim.local.template.conf config/fa_sim.local.conf
 
 ```
 FaSim-Isaac/
-├── init.sh                       # 一键初始化；选项 5 安装舵轮、ROS2 Control 和 SDG 扩展
+├── init.sh                       # 一键初始化；选项 6 或 --install-sdg 安装配套扩展
 ├── run.sh                        # Isaac Sim 普通 GUI 启动（交互选配置）
 ├── run_headless.sh               # Headless Streaming 入口
 ├── exts/fasim.steering.nodes/    # 舵轮控制 OmniGraph 节点
