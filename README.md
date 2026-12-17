@@ -7,7 +7,7 @@ FaSim-Isaac 将机器人与场景 USD、Isaac 内置 ROS 2 运控和 SDG 数据�
 | 目标 | 从这里开始 |
 |---|---|
 | 新电脑部署、接入已有机器人 | [SDG Handbook](docs/SDG_HANDBOOK.md) |
-| 让智能体盘点环境或接入新项目 | [fasim-sdg-onboarding](.cursor/skills/fasim-sdg-onboarding/SKILL.md) |
+| 让智能体盘点环境或接入新项目 | [fasim-sdg-onboarding](.agents/skills/fasim-sdg-onboarding/SKILL.md) |
 | 配置随机化、成功判据、导出与回放 | [文档目录](docs/README.md) · [扩展接口](exts/fasim.replicator.sdg/README.md) |
 | 排查旧版本问题 | [历史记录与替代关系](docs/archive/README.md) |
 

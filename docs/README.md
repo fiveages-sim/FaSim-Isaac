@@ -1,6 +1,6 @@
 # FaSim 文档导航
 
-首次部署从 [SDG Handbook](SDG_HANDBOOK.md) 开始。智能体接手项目时读取仓库内唯一的 [SDG 接入 Skill](../.cursor/skills/fasim-sdg-onboarding/SKILL.md)，按任务加载所需参考页。该目录和手册使用相对路径互相引用，更新仓库即可同步。
+首次部署从 [SDG Handbook](SDG_HANDBOOK.md) 开始。智能体接手项目时读取仓库内唯一的 [SDG 接入 Skill](../.agents/skills/fasim-sdg-onboarding/SKILL.md)，按任务加载所需参考页。该目录和手册使用相对路径互相引用，更新仓库即可同步。
 
 ## 日常使用
 
@@ -13,7 +13,7 @@
 | 检查采样与末端轨迹，复查录制动作 | [诊断](sdg/SDG_DIAGNOSTICS.md) · [回放](sdg/SDG_REPLAY.md) |
 | 筛选、打包和维护批次 | [批次维护](sdg/SDG_BATCH_MAINTENANCE.md) |
 | 导出夹爪、EE、坐标系及四元数 | [LeRobot 导出契约](sdg/SDG_EXPORT_CONTRACT.md) |
-| 训练或验证策略 | [手册第 10 至 12 节](SDG_HANDBOOK.md) · [采训推检查清单](../.cursor/skills/fasim-sdg-onboarding/references/training-inference.md) |
+| 训练或验证策略 | [手册第 10 至 12 节](SDG_HANDBOOK.md) · [采训推检查清单](../.agents/skills/fasim-sdg-onboarding/references/training-inference.md) |
 
 ## 版本和验证范围
 

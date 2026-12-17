@@ -1,6 +1,6 @@
 # SDG 数据平台部署与交接手册
 
-**维护基线 2026-12-17** · [文档目录](README.md) · [接入 Skill](../.cursor/skills/fasim-sdg-onboarding/SKILL.md) · [最近一次在线回归](archive/SDG_REGRESSION_20261217.md)
+**维护基线 2026-12-17** · [文档目录](README.md) · [接入 Skill](../.agents/skills/fasim-sdg-onboarding/SKILL.md) · [最近一次在线回归](archive/SDG_REGRESSION_20261217.md)
 
 首次部署按第 1、2 节准备资产、Isaac 和编排环境。已有环境先做第 0 节盘点。只验证现成任务时，跳过新机型配置，依次做第 5、8、9 节。双足 G1 在第一次 Play 前先读第 13 节。
 
@@ -51,7 +51,7 @@
 先在 FaSim 根目录做只读盘点：
 
 ```bash
-python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
+python3 .agents/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
   --fasim "$HOME/FaSim-Isaac" --lerobot "$HOME/lerobot_ros2" \
   --ros-ws "$HOME/ros2_ws" --isaacsim "$HOME/isaacsim"
 ```
@@ -60,11 +60,11 @@ python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 
 ### 0.1 在新对话中接入自己的任务场景
 
-Cursor 中调用 `.cursor/skills/fasim-sdg-onboarding/SKILL.md`；其他智能体也可以直接读取该文件。不要求带入旧聊天记录。可使用下面的任务描述，填写已知信息，未知项交给 skill 先检查：
+Cursor 中调用 `.agents/skills/fasim-sdg-onboarding/SKILL.md`；其他智能体也可以直接读取该文件。不要求带入旧聊天记录。可使用下面的任务描述，填写已知信息，未知项交给 skill 先检查：
 
 > 使用 fasim-sdg-onboarding。已有场景在 `<project>/env/<model>/room.usda`，机器人是 W2（说明实际手型），运控使用 `<workspace>`。目标是让机器人完成 `<任务步骤与成功条件>`，并通过 SDG 菜单采两轮。先只读问诊，判断缺哪些配置；复用现有全身运控与编排技能，在 project 内创建任务包并接入 SDG。只做配置接入，不修改公共源码。交付项目内的接入状态记录和下一步菜单操作。
 
-智能体应先核对版本、场景、控制权、frame/TCP、相机与物体，再补问任务意图和底盘是否参与；不应直接重装环境或复制 G1 的数值。具体目录、已有编排技能的发现、静态加载与分层验收见 [新项目配置工作流](../.cursor/skills/fasim-sdg-onboarding/references/new-project.md)。项目内 `SDG_ONBOARDING.md` 保存配置映射、通过项和未完成项，下一次对话据此继续。
+智能体应先核对版本、场景、控制权、frame/TCP、相机与物体，再补问任务意图和底盘是否参与；不应直接重装环境或复制 G1 的数值。具体目录、已有编排技能的发现、静态加载与分层验收见 [新项目配置工作流](../.agents/skills/fasim-sdg-onboarding/references/new-project.md)。项目内 `SDG_ONBOARDING.md` 保存配置映射、通过项和未完成项，下一次对话据此继续。
 
 接入能否完全靠配置取决于当前能力。普通既有技能组合可以；当前 done_when 支持原插管几何检测及 opt-in placement_sequence 顺序放置检测。其他任务可先做手动采集/编排和人工验收，不能伪装成已具备自动成功检测，也不为完成接入擅自改平台代码。
 
@@ -349,7 +349,7 @@ G1D 当前为 32 DOF。末端实测读动态父刚体加 TCP 偏移，不能拿�
 
 双臂接力可用[顺序放置判据](sdg/SDG_PLACEMENT_COMPLETION.md)。W2 的右手释放后，需在左手接触前确认中间放置成功，再验左手提起、最终放置和双爪撤离。
 
-W2 桌面联调补充：停用手臂只锁关节，不能防止其随腰运动碰桌；固定桌面任务可在验证工作空间后使用 BODY_LOCK、双臂持续启用，并按需 HOME_JOINT_OFF。共享 HOME 也可能压到道具，项目应验证整个回位路径，可用已有 joint.movej_to_config 组织高位待机。当前 composer 连续 single_arm.place 到不同对象时要显式清空上一段解析的 object_prim_path，否则新 object_key 可能仍命中旧目标；检查日志目标和最终方块位置。到位姿态阈值 pose_tol_ori 是四元数距离，不是 rad。Isaac 6.2 刚体查询可能补写 PhysX API 并使活跃 tensor view 失效，W2 项目在 Play 前预写所需 schema，监测优先用已有话题。详见 skill 的[桌面双臂接入说明](../.cursor/skills/fasim-sdg-onboarding/references/new-project.md#桌面双臂任务回位模式及多目标复用)。
+W2 桌面联调补充：停用手臂只锁关节，不能防止其随腰运动碰桌；固定桌面任务可在验证工作空间后使用 BODY_LOCK、双臂持续启用，并按需 HOME_JOINT_OFF。共享 HOME 也可能压到道具，项目应验证整个回位路径，可用已有 joint.movej_to_config 组织高位待机。当前 composer 连续 single_arm.place 到不同对象时要显式清空上一段解析的 object_prim_path，否则新 object_key 可能仍命中旧目标；检查日志目标和最终方块位置。到位姿态阈值 pose_tol_ori 是四元数距离，不是 rad。Isaac 6.2 刚体查询可能补写 PhysX API 并使活跃 tensor view 失效，W2 项目在 Play 前预写所需 schema，监测优先用已有话题。详见 skill 的[桌面双臂接入说明](../.agents/skills/fasim-sdg-onboarding/references/new-project.md#桌面双臂任务回位模式及多目标复用)。
 
 任务注册参考 [W2 接力配置](../exts/fasim.replicator.sdg/configs/fiveages_w2/tasks/parcel_relay.yaml)。修改项目的 `sdg/completion.yaml` 后同步更新运行时任务 YAML，并用成功与失败轨迹分别验证。
 

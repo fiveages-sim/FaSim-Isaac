@@ -23,7 +23,7 @@
 
 这里有两种“技能”：本接入 skill 指导智能体工作；`single_arm.pick` 等是 motion-generation 执行的注册动作。不要混为一谈。
 
-1. 在目标 lerobot 仓库及 composer 的 `.cursor/skills`、`.agents/skills` 中查是否有适用的编排编写 skill；存在则读取其 SKILL.md，服从本次配置范围。没有则直接使用下一项，不声称已调用不存在的 skill。本次归档检出中没有通用 motion-generation 智能体 skill。
+1. 先读本仓库 `.agents/skills/fasim-project-motion-generation/SKILL.md`（项目级 `motion-generation` 编排、P0/P1/P2 `motion-preflight` / `motion-verify` 闭环验证与多机型避坑指南），同时检查目标 lerobot 仓库及 composer 的 `.agents/skills` 中是否有补充 skill；存在则读取其 SKILL.md，服从本次配置范围。
 2. 以 `<lerobot>/submodules/robot_action_composer/docs/ROBOT_CONFIG.md`、`TASK_CONFIG_YAML.md`、`SKILLS_REFERENCE.md` 为配置依据；内部运控与启动覆盖另读 `ROS2_STACK.md`。若文档与注册函数不一致，只读检查实现，报告差异。
 3. 检查共享 `<lerobot>/examples/IsaacSim/robots/.../robot.yaml`。W2 已有 `FiveAges_W2` / `key: fiveages_w2`，但其中可能包含别的手型、外部启动和本机绝对路径，不能整份照搬或全局修改。
 4. 按任务选现有动作，例如 HOME、小位移、开合夹爪、pick、place/insert、撤手。先串行分解可观测动作，确认各步后再考虑并行。WBC 的解耦/耦合、腰头和底盘锁定须核对当前 interface 的实际能力及参数；不要照抄 G1 分体模式，也不要只发未确认的 FSM 数值。

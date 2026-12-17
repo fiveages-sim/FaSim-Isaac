@@ -10,7 +10,7 @@
 
 ## 阅读入口与适用范围
 
-新电脑按[SDG Handbook](../../docs/SDG_HANDBOOK.md)完成部署。[接入 Skill](../../.cursor/skills/fasim-sdg-onboarding/SKILL.md)用于盘点已有环境和新增任务。本文说明采集接口，旧版话题采集对照和早期实验见[归档目录](../../docs/archive/README.md)。
+新电脑按[SDG Handbook](../../docs/SDG_HANDBOOK.md)完成部署。[接入 Skill](../../.agents/skills/fasim-sdg-onboarding/SKILL.md)用于盘点已有环境和新增任务。本文说明采集接口，旧版话题采集对照和早期实验见[归档目录](../../docs/archive/README.md)。
 
 ## 快速开始
 

@@ -26,6 +26,7 @@ the **node + synth + ATM** playbook from G1/G1D bring-up.
 | Emit | `exts/fasim.ros2.nodes/.../emit_control.py` |
 | Host helpers | `fasim/ros2/nodes/host_ros.py` (setup.bash resolve, env reset, process group) |
 | Nav OGN | `.../OgnNavigationLaunch.ogn` + `OgnNavigationLaunch.py` (Nav2 on Play) |
+| Prim / Suction | `fasim/ros2/nodes/prim_service.py` (stage-global `/get_prim_attribute`), `OgnSurfaceGripperBridge` (outside `ros2_control`) |
 | Robot YAML | `<robot>_description/config/ros2_control/` + `config/ocs2/` |
 | Env wiring | `robots/**/payloads/ROS/fiveages.usda` → Graph `ROS2ControlLaunch` / `ROS_Navigation` |
 
@@ -438,7 +439,7 @@ Rules that bite:
 
 - Pass **only** arguments the launch file declares (`navigation_isaac_gt.launch.py` rejects unknown `k:=v`). Extra args go through `inputs:extraArgs`, space separated.
 - `map->world` is a fixed identity TF in that launch: the occupancy map must be drawn in USD world coordinates. Otherwise add your own offset TF and set `publish_map_world_tf=0`.
-- `Nav2` needs `/clock`; `ROS=fiveages` already publishes it (`PublishClock` in `ROS_Control`). Keep `use_sim_time=1`.
+- `Nav2` needs `/clock`; `ROS=fiveages` already publishes it (`PublishClock` in on-demand `ROS_Clock`, see §4.1). Keep `use_sim_time=1`.
 - `ROS=fiveages` also pushes chassis `ROS=enable`, which owns `cmd_vel` / `/odom` / `world→odom→<baseFrame>` (`<baseFrame>` from the loaded info); do not start a second odom source.
 - `robot` empty → node reads the `Robot` variant from `targetPrim` ancestors (`robot` legacy alias → `fiveages_w2`).
 - **Clearance vs `inflation_radius` / MPPI tuning:** check `local/global inflation_radius` against actual footprint-to-pallet/shelf clearance (`inflation_radius > clearance` causes `CostCritic` repulsion stalls near the goal; e.g. Galbot S1 `port7` 0.47 m clearance → `0.42 / 0.40 m`, `CostCritic.near_goal_distance: 0.35`). Add `FollowPathPrecise` switch in BT at `tolerance="0.55"`, tune `stopped_goal_checker` (`0.07 / 0.08`, stopped vel `0.08 / 0.10`), and match MPPI accel (`ax/ay/az`) to `SwerveController`.

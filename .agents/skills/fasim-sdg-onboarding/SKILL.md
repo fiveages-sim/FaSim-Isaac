@@ -12,7 +12,7 @@ description: 对 FaSim SDG、Isaac 内置运控、motion-generation 和 LeRobot 
 从 FaSim 根目录执行，按实际位置替换路径。盘点脚本只读文件和 Git 状态，不加载 ROS 或启动仿真。
 
 ```bash
-python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
+python3 .agents/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
   --fasim "$PWD" --lerobot "$HOME/lerobot_ros2" \
   --ros-ws "$HOME/ros2_ws" --isaacsim "${ISAACSIM_DIR:-$HOME/isaacsim}"
 ./init.sh --check-sdg
