@@ -130,6 +130,10 @@ if [ ! -f "$FA_SIM_CONFIG" ]; then
     print_error "找不到配置文件: $FA_SIM_CONFIG"
     exit 1
 fi
+# CLI 与 Isaac 共用本机 SDG 路径；已有环境变量优先。
+_SDG_PATHS="$(python3 "${SCRIPT_DIR}/exts/fasim.replicator.sdg/scripts/local_paths.py" --shell)" || exit 1
+eval "$_SDG_PATHS"
+unset _SDG_PATHS
 # shellcheck source=config/fa_sim.conf
 source "$FA_SIM_CONFIG"
 if [ -f "$FA_SIM_LOCAL_CONFIG" ]; then
@@ -669,6 +673,20 @@ cleanup_zenoh() {
     fi
 }
 
+# Reuse a router listening on the default port; cleanup only owns ZENOH_PID.
+zenoh_router_running() {
+    if command -v ss >/dev/null 2>&1; then
+        ss -tln 2>/dev/null | grep -qE '(:|\]:)7447[[:space:]]'
+        return $?
+    fi
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP:7447 -sTCP:LISTEN >/dev/null 2>&1
+        return $?
+    fi
+    # 没有检测工具时按"没占用"处理，让 ros2 run 自己报错。
+    return 1
+}
+
 apply_streaming_isolation() {
     local signal_port stream_port domain_id
     signal_port=$((STREAM_SIGNAL_PORT_BASE + FA_SIM_INSTANCE * STREAM_PORT_STEP))
@@ -830,12 +848,19 @@ set_cpu_performance
 source_ros_workspaces
 
 if [ "${RMW_IMPLEMENTATION:-}" = "rmw_zenoh_cpp" ]; then
-    print_info "检测到 RMW_IMPLEMENTATION=rmw_zenoh_cpp，启动 Zenoh router..."
-    setsid ros2 run rmw_zenoh_cpp rmw_zenohd &
-    ZENOH_PID=$!
-    print_info "Zenoh router 已在后台启动（进程组 PID: $ZENOH_PID）"
-    trap cleanup_zenoh EXIT INT TERM
-    sleep 1
+    if zenoh_router_running; then
+        print_warn "Zenoh router 端口 7447 已被占用 —— 复用现有 router，不再启动新的"
+        print_warn "  如通信异常，先用 ss -ltnp 检查 7447 的监听进程及所属会话"
+        print_warn "  本次退出时不会停止它（不是本进程启动的）"
+        ZENOH_PID=""
+    else
+        print_info "检测到 RMW_IMPLEMENTATION=rmw_zenoh_cpp，启动 Zenoh router..."
+        setsid ros2 run rmw_zenoh_cpp rmw_zenohd &
+        ZENOH_PID=$!
+        print_info "Zenoh router 已在后台启动（进程组 PID: $ZENOH_PID）"
+        trap cleanup_zenoh EXIT INT TERM
+        sleep 1
+    fi
 else
     print_warn "当前未使用 rmw_zenoh_cpp（RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-未设置}）"
 fi

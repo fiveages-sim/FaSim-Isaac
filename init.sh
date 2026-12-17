@@ -30,6 +30,8 @@ print_usage() {
     echo "  --update, -u              更新已初始化子模块，并补上尚未拉取的 public 子模块"
     echo "                            默认保留当前分支；detached HEAD 时使用 .gitmodules 分支"
     echo "  --default-branch, -d      与 --update 合用：切换到 .gitmodules 指定分支后更新"
+    echo "  --install-sdg             安装并检查 SDG、内置 ROS2 Control 和舵轮扩展"
+    echo "  --check-sdg               只读检查本机扩展链接和 Kit 依赖"
     echo "  --help, -h                显示此帮助"
     echo ""
     echo "不带参数时进入交互菜单。菜单第 2 项为更新。"
@@ -38,9 +40,19 @@ print_usage() {
 UPDATE_MODE=false
 KEEP_BRANCH=true
 SKIP_MENU=false
+SDG_ACTION=""
+SDG_ISAAC_DIR="${ISAACSIM_DIR:-}"
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --install-sdg|--check-sdg)
+            if [ -n "$SDG_ACTION" ]; then
+                print_error "请只选择一个 SDG 操作"
+                exit 1
+            fi
+            SDG_ACTION="$1"
+            shift
+            ;;
         --update|-u)
             UPDATE_MODE=true
             SKIP_MENU=true
@@ -107,11 +119,28 @@ load_fa_sim_config() {
 
 load_fa_sim_config
 
+install_sdg_extensions() {
+    python3 "$REPO_DIR/tools/install_fasim_extensions.py" "${SDG_ISAAC_DIR:-$ISAACSIM_DIR}" "$@"
+}
+
+if [ -n "$SDG_ACTION" ]; then
+    if [ "$UPDATE_MODE" = true ]; then
+        print_error "SDG 安装或检查不能与 --update 混用"
+        exit 1
+    fi
+    if [ "$SDG_ACTION" = "--check-sdg" ]; then
+        install_sdg_extensions --check
+    else
+        install_sdg_extensions
+    fi
+    exit $?
+fi
+
 print_info "仓库目录: $REPO_DIR"
 cd "$REPO_DIR"
 
 # 检查是否是 git 仓库
-if [ ! -d ".git" ]; then
+if [ ! -e ".git" ]; then
     print_error "当前目录不是 git 仓库！"
     print_info "请先克隆主仓库："
     print_info "  git clone --recurse-submodules git@github.com:fiveages-sim/FaSim-Isaac.git"
@@ -720,12 +749,13 @@ echo
 echo "  [环境配置]"
 echo "    3) 下载官方 ArtVIP（environment/ArtVIP，不转换场景）"
 echo "    4) 配置 Isaac ROS2 Jazzy Workspace（下载 ROS workspaces、安装依赖并构建）"
-echo "    5) 安装 FaSim 扩展（舵轮 + ROS2 Control）并启用脚本静默"
+echo "    5) 安装 FaSim 扩展（SDG + 舵轮 + ROS2 Control）、环境隔离与脚本静默"
+echo "    6) 一键安装 SDG 与配套扩展（不改启动脚本和脚本授权）"
 echo
 echo "  [其他]"
 echo "    q) 退出"
 echo
-read -rp "输入选项 [1-5/q]: " choice
+read -rp "输入选项 [1-6/q]: " choice
 
 case "$choice" in
     1|"") INIT_MODE="repo" ;;
@@ -736,6 +766,7 @@ case "$choice" in
     3) INIT_MODE="artvip" ;;
     4) INIT_MODE="ros2_jazzy" ;;
     5) INIT_MODE="isaac_local" ;;
+    6) install_sdg_extensions; exit $? ;;
     q|Q)
         echo "已退出。"
         exit 0
@@ -1223,76 +1254,6 @@ if [ "$INIT_MODE" = "ros2_jazzy" ]; then
 
 fi
 
-# 把仓库 exts/<name> 链到本机 Isaac extsUser，并写入常用 kit 的 [dependencies]。
-# $1 = extension 目录名（如 fasim.steering.nodes）
-# $2 = 给人看的短名（日志用）
-install_fasim_kit_extension() {
-    local ext_name="$1"
-    local label="${2:-$1}"
-    local src="${REPO_DIR}/exts/${ext_name}"
-    local isaac_dir="${ISAACSIM_DIR:-${HOME}/isaacsim}"
-    local exts_user="${isaac_dir}/extsUser"
-    local link="${exts_user}/${ext_name}"
-    local kit dep_line tmp
-
-    if [ ! -f "${src}/config/extension.toml" ]; then
-        print_warn "找不到 ${label} 扩展: ${src}"
-        return 0
-    fi
-    if [ ! -d "$isaac_dir" ]; then
-        print_warn "未找到 Isaac Sim（${isaac_dir}），跳过 ${label} 安装"
-        return 0
-    fi
-
-    mkdir -p "$exts_user"
-    if [ -e "$link" ] && [ ! -L "$link" ]; then
-        print_warn "${label} 路径已存在且不是链接，跳过: ${link}"
-    else
-        ln -sfn "$src" "$link"
-        print_info "${label} 已安装: ${link}"
-    fi
-
-    dep_line="\"${ext_name}\" = {}"
-    for kit in \
-        "${isaac_dir}/apps/isaacsim.exp.full.kit" \
-        "${isaac_dir}/apps/isaacsim.exp.full.newton.kit" \
-        "${isaac_dir}/apps/isaacsim.exp.full.streaming.kit" \
-        "${isaac_dir}/apps/isaacsim.exp.full.newton.streaming.kit"
-    do
-        [ -f "$kit" ] || continue
-        if grep -qF "$dep_line" "$kit"; then
-            print_info "${label} 已启用: $(basename "$kit")"
-            continue
-        fi
-        if ! grep -q '^\[dependencies\]$' "$kit"; then
-            print_warn "找不到 [dependencies]，跳过: ${kit}"
-            continue
-        fi
-        tmp="$(mktemp)"
-        awk -v dep="$dep_line" '
-            $0 == "[dependencies]" && !inserted {
-                print
-                print dep
-                inserted = 1
-                next
-            }
-            { print }
-        ' "$kit" > "$tmp"
-        mv "$tmp" "$kit"
-        print_info "已启用 ${label}: $(basename "$kit")"
-    done
-}
-
-# Linkhou / Taku 底盘舵轮 OmniGraph（替代 ScriptNode）。
-install_fasim_steering_nodes() {
-    install_fasim_kit_extension "fasim.steering.nodes" "舵轮控制节点"
-}
-
-# in-process ros2_control：ROS2ControlLaunch / emit_control（G1D / G1 / W2 …）。
-install_fasim_ros2_nodes() {
-    install_fasim_kit_extension "fasim.ros2.nodes" "ROS2 Control 节点"
-}
-
 # 让原版 ~/isaacsim/isaac-sim.sh 也能启动：默认剥掉 bashrc 的 /opt/ros
 #（否则 apt pinocchio/eigenpy 崩 pink）。./run.sh 另设 FASIM_FULL_HOST_ROS=1 保留完整 ROS。
 install_isaac_env_guard() {
@@ -1426,8 +1387,8 @@ load_artvip_scene() {
 }
 
 if [ "$INIT_MODE" = "isaac_local" ]; then
-    install_fasim_steering_nodes
-    install_fasim_ros2_nodes
+    ISAACSIM_DIR="${SDG_ISAAC_DIR:-$ISAACSIM_DIR}"
+    install_sdg_extensions || exit 1
     install_isaac_env_guard
     install_isaac_script_silence
 elif [ "$INIT_MODE" = "artvip" ]; then
@@ -1444,7 +1405,7 @@ if [ "$INIT_MODE" = "ros2_jazzy" ]; then
     print_info "现在可以通过以下指令启动 Isaac Sim："
     echo -e "  ${GREEN}ros2 launch isaacsim run_isaacsim.launch.py${NC}"
 elif [ "$INIT_MODE" = "isaac_local" ]; then
-    print_info "FaSim 扩展（舵轮 + ROS2 Control）、/opt/ros 环境隔离与脚本静默已写入本机 Isaac。"
+    print_info "FaSim 扩展（SDG + 舵轮 + ROS2 Control）、/opt/ros 环境隔离与脚本静默已写入本机 Isaac。"
     print_info "现在可直接用 ~/isaacsim/isaac-sim.sh；正在运行的实例需重启。"
 elif [ "$INIT_MODE" = "artvip" ]; then
     print_info "官方 ArtVIP 位于 environment/ArtVIP。"
