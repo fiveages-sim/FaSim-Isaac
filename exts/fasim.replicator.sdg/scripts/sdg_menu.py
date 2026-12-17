@@ -792,7 +792,7 @@ def menu_auto(robot: str, task: str, state: dict) -> None:
     if not st.get("ok"):
         print(f"{_c('  Isaac 扩展没响应 —— 先 cd ~/FaSim-Isaac && ./run.sh', RED)}")
         return
-    ok, info = ml.preflight(robot_key=robot, task_key=task)
+    ok, info = ml.preflight(robot_key=robot, task_key=task, check_runtime=True)
     if not ok:
         return
     try:
@@ -873,7 +873,7 @@ def menu_motion(robot: str, task: str, state: dict) -> None:
     print(f"\n{_c('=== 一键起编排 ===', BOLD)}")
     print(f"{DIM}  让 motion-generation 跑一遍任务（在另一个进程里）{NC}")
 
-    ok, info = ml.preflight(robot_key=robot, task_key=task)
+    ok, info = ml.preflight(robot_key=robot, task_key=task, check_runtime=True)
     if not ok:
         return
 

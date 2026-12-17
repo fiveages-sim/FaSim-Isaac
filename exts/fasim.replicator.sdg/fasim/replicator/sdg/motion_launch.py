@@ -158,6 +158,7 @@ def preflight(
     robot_key: str,
     task_key: str,
     motion_task: str = "",
+    check_runtime: bool = False,
     stream=None,
 ) -> tuple[bool, dict]:
     """检查能不能起编排。返回 ``(ok, info)``，info 里带定位结果与错误原因。"""
@@ -225,7 +226,32 @@ def preflight(
         "sdg_robot": robot_key,
         "sdg_task": task_key,
     }
+    if check_runtime:
+        # 在一键任务入口执行一次。采集开始后不要为每轮或回 HOME 再启动探针。
+        error = _runtime_error(info)
+        if error:
+            print(f"[motion] ERROR 编排环境预检失败\n{error}\n"
+                  f"请在 {repo} 核对 ./init.sh ros2-workspace，"
+                  "执行 ./init.sh env 后用 ./init.sh doctor 检查消息来源。", file=out)
+            return False, {**info, "error": error}
     return True, info
+
+
+def _runtime_error(info: dict) -> str:
+    """在编排实际的登录 shell 中触发 ROS 接口延迟导入，不连接机器人。"""
+    probe = "from robot_action_composer.ros_interface_utils import build_ros2_interface_from_robot_cfg"
+    cmd = _wrap_shell(info, [
+        "type motion-generation >/dev/null && python -c", shlex_quote(probe),
+    ])
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return "导入编排接口超时（20 秒）"
+    except OSError as exc:
+        return str(exc)
+    if result.returncode:
+        return (result.stderr.strip() or result.stdout.strip() or f"退出码 {result.returncode}")
+    return ""
 
 
 def run_motion(

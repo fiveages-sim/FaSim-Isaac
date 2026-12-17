@@ -1,5 +1,6 @@
 """Project motion routing, recovery and shell quoting without ROS or Isaac."""
 import io
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -40,6 +41,30 @@ class ProjectMotionTests(unittest.TestCase):
         self.assertIn('--no-reset',command)
         self.assertIn('--no-ensure-ros2-stack',command)
         self.assertIn("--workspace '"+str(self.ws)+"'",command)
+
+    def test_runtime_probe_uses_motion_environment(self):
+        activate = self.root / "venv path/bin/activate"
+        with patch.object(motion_launch, "find_activate", return_value=activate), \
+             patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            ok, info = self.preflight(check_runtime=True)
+        self.assertTrue(ok)
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[:2], ["bash", "-lc"])
+        self.assertIn(f"cd '{info['repo']}'", cmd[2])
+        self.assertIn(f"source '{activate}'", cmd[2])
+        self.assertIn("robot_action_composer.ros_interface_utils", cmd[2])
+        self.assertNotIn("--robot", cmd[2])
+
+    def test_runtime_probe_reports_lazy_import_failure_or_timeout(self):
+        error = "AttributeError: WbcCurrentState.BASE_TRACKING"
+        with patch.object(subprocess, "run", side_effect=[
+            subprocess.CompletedProcess([], 1, "", error),
+            subprocess.TimeoutExpired("bash", 20),
+        ]):
+            for expected in [error, "超时"]:
+                ok, info = self.preflight(check_runtime=True)
+                self.assertFalse(ok)
+                self.assertIn(expected, info["error"])
 
     def test_home_uses_same_project(self):
         ok,info=self.preflight(motion_task='home_only')

@@ -477,12 +477,15 @@ export LEROBOT_ROS2_DIR="$HOME/lerobot_ros2"
 
 `--check` 只检查启动配置，不验证实际动作。SDG 自动附加 `--no-reset --no-ensure-ros2-stack`，保留场景和随机化结果，复用内部运控。启动编排不等于开始采集。
 
-失败按顺序定位：先看 Isaac 扩展／图节点是否启用，再看 SDG socket／Python／任务映射，最后看编排的首条异常、物体查询和运控接口。隔离 SDG 启动问题的等价命令：
+一键编排和一键数采的入口会在实际编排环境中检查 `motion-generation` 并导入 ROS 编排接口。可先用 `./sdg.sh motion --check --robot unitree_g1d --task sinopec_test_tube` 复核。此检查不发动作，也不验证运控是否在线。
+
+若遇到 `Lazy import of 'ROS2RobotInterface'`，先看前面的第一条异常。例如 `WbcCurrentState.BASE_TRACKING` 缺失时，在 `~/lerobot_ros2` 运行 `./init.sh doctor` 核对消息文件来源。用 `./init.sh ros2-workspace` 指向配套且已编译的工作空间。已有配置时执行 `./init.sh env` 刷新 uv 激活脚本，再开新终端复查。手动 source 工作空间可能掩盖 SDG 子进程缺少激活配置的问题。
+
+其余失败按顺序定位，先看 Isaac 扩展／图节点是否启用，再看 SDG socket／Python／任务映射，最后看编排的首条异常、物体查询和运控接口。隔离 SDG 启动问题的等价命令：
 
 ```bash
 cd ~/lerobot_ros2
 source .venv/bin/activate
-source ~/ros2_ws/install/setup.bash
 motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
   --robot unitree_g1d --task-key pick_tube_full --scene default \
   --no-reset --no-ensure-ros2-stack

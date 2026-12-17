@@ -83,6 +83,8 @@ bash init.sh doctor
 
 已有可用环境时不重复 all-motion。对照本地覆盖核实 workspace；用 `command -v python motion-generation`、`python -m pip show numpy lerobot` 和 import 路径确认实际解释器与包来源（若环境没有 pip，用 `uv pip show --python <python> ...`）。
 
+更新编排接口后，用新终端执行 `sdg.sh motion --check --robot <robot> --task <task>`，让启动器验证真实导入。若 `Lazy import` 前出现 `WbcCurrentState.BASE_TRACKING` 缺失，先用 `./init.sh doctor` 核对消息来源。工作空间已配置但旧 uv 环境未自动加载时，在 lerobot_ros2 运行 `./init.sh env` 刷新后重试。不要用手工补枚举的方式绕过版本检查。预检通过后仍需在线确认控制器和完整任务。
+
 编排环境保持 ROS/cv_bridge 所需 NumPy ABI。不要为“缺 LeRobot”直接往编排环境执行 `install-lerobot`；它可能升级 NumPy。当前父仓 `.gitmodules` 已无 `submodules/lerobot`，旧机器残留 editable 安装不能当作新机器的安装依据。训练／导出按 [采训推参考](training-inference.md) 使用独立环境，并核对实际 checkpoint 配置；双足还需 [站立策略仓库](humanoid.md)。
 
 ## 3. 运行前核验

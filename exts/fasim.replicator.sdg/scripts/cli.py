@@ -648,6 +648,7 @@ def cmd_motion(args: argparse.Namespace) -> int:
         return 1
 
     ok, info = ml.preflight(
+        check_runtime=True,
         repo_arg=getattr(args, "repo", "") or "",
         robot_key=robot,
         task_key=task,
@@ -714,7 +715,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
         return 2
     _log("   Isaac 扩展就绪")
 
-    ok, info = ml.preflight(robot_key=robot, task_key=task)
+    ok, info = ml.preflight(robot_key=robot, task_key=task, check_runtime=True)
     if not ok:
         return 2
     _log(f"   编排 {info['robot']}/{info['task_key']}")
