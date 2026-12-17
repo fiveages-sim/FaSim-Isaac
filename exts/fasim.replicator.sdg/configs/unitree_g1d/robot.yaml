@@ -1,0 +1,147 @@
+# Unitree G1D —— 机器人级配置（跨任务复用）
+#
+# 只描述"这台机器人是什么"，不含任何场景/任务信息。
+
+robot_key: unitree_g1d
+
+# articulation（IsaacSimSystem / createArticulationView 的 targetPrim）
+articulation_prim: /World/G1D
+
+# 底盘/基座：用于把世界坐标换算到机体系
+base_prim: /World/G1D/base_link
+
+# 录制阶段的状态来源。任何最终 publish 到该话题的轨迹源都可以用
+# （当前 OCS2 运控；将来 VR 遥操）。
+joint_state_topic: /joint_states
+
+# 末端 prim（phase 1 也会记录它们的位姿，供训练时对齐 action）
+#
+# 注意：ee_prims 是**名义 tcp frame**，但它是纯 Xform（fixed joint 的子节点）。
+# newton kit 关了 PhysX→USD/Fabric 同步，所以直接读这个 prim 只会得到
+# authoring 静态值（实测 765 帧偏离 0.0mm）。真正的动态位姿要从 ee_links
+# 读 —— 见下。
+ee_prims:
+  left: /World/G1D/G1_Arms/left_wrist_yaw_link/left_tcp
+  right: /World/G1D/G1_Arms/right_wrist_yaw_link/right_tcp
+
+# 末端位姿的**动态**来源：读父刚体 + 叠固定偏移。
+#
+# tcp 相对手腕的固定变换来自 URDF（unitree_g1_description/xacro/arm.xacro）：
+#     <joint name="${prefix}tcp_joint" type="fixed">
+#         <origin xyz="0.0415 0 0"/>
+#         <parent link="${prefix}wrist_yaw_link"/>
+#         <child link="${prefix}tcp"/>
+#     </joint>
+# 也就是 tcp 在 wrist_yaw_link 系里沿 +X 平移 41.5mm，无旋转。
+#
+# 为什么这样能读到动态值：wrist_yaw_link 有 PhysicsRigidBodyAPI，是 articulation
+# 的 link，RigidPrim 走 tensor 后端直读 PhysX，不经过 USD/Fabric 同步管道。
+# （同一机制下物体位姿 RigidPrim 一直是对的，可作对照。）
+ee_links:
+  left:
+    link: /World/G1D/G1_Arms/left_wrist_yaw_link
+    offset: [0.0415, 0.0, 0.0]
+  right:
+    link: /World/G1D/G1_Arms/right_wrist_yaw_link
+    offset: [0.0415, 0.0, 0.0]
+
+gripper_joints:
+  - left_gripper_joint
+  - right_gripper_joint
+
+# 关节总数（含夹爪），用于录制后自检
+expected_dof_count: 32
+
+# ---------------------------------------------------------------------------
+# 运动学（只用于「把关节指令角换算成末端指令位姿」）
+# ---------------------------------------------------------------------------
+# 为什么需要：
+#   采集只记 joint_pos_cmd（下发给 drive 的目标关节角），但 EE 回放要发
+#   **末端指令位姿**。若直接发实测末端（left_pos），运控会再掉一次稳态误差
+#   —— 这就是「右手抓试管稳定偏下」的成因。
+#
+#   当前末端指令标签通过 FK 计算，不依赖控制器内部参考采集接口：
+#   用**运控自己加载的那份 planning URDF** 做正解，与 OCS2 的 eeFrame 同源。
+#
+# 迁移到新机器人
+# --------------
+#   1) 确认运控能跑（缓存目录里有 <robot>/planning_urdf/*.urdf）
+#   2) 改 ee_frames 为运控 .info 里的 eeFrame / eeFrame1
+#   3) 一般不用改 urdf：默认从运控缓存自动找
+#   4) 若运控缓存不在默认位置（OCS2_PLANNING_URDF_DIR），显式写 urdf
+#
+#   不需要 FK 的机器人可把 urdf 设为 none；EE 回放默认要求 FK 指令，
+#   诊断实测轨迹需显式配置 replay.ee.source: measured，不自动回退。
+planning:
+  # auto  = 从运控缓存自动找最新的 planning_urdf（推荐）
+  # none  = 不启用 FK（不能使用默认的 FK 指令 EE 回放）
+  # <path> = 显式指定 urdf 路径
+  urdf: auto
+  # 缓存根目录；留空用运控默认（$OCS2_PLANNING_URDF_DIR 或 /tmp）
+  cache_dir: ""
+  # 与 OCS2 的 mobile_base_tcp.info 里 eeFrame / eeFrame1 保持一致
+  ee_frames:
+    left: left_tcp
+    right: right_tcp
+
+# 辅助回放初版：仅供回放使用，不改变采集/训练参数。
+# 指令语义见 docs/sdg/SDG_REPLAY.md；关节回放保留当前场景增益。
+replay:
+  version: 1
+  namespace: ""
+  homing_seconds: 2.0
+  prepare_timeout_sec: 15.0
+  stall_timeout_sec: 15.0
+  joints:
+    source: cmd
+    # 白名单之外的关节完全不写入，mimic 由资产处理。
+    include:
+      - left_shoulder_*
+      - right_shoulder_*
+      - left_elbow_joint
+      - right_elbow_joint
+      - left_wrist_*
+      - right_wrist_*
+      - left_gripper_joint
+      - right_gripper_joint
+      - waist_yaw_joint
+      - waist_pitch_joint
+      - LZ_mt_Joint
+      - LZ_it_Joint
+    exclude: []
+  controllers:
+    manager: controller_manager
+    # 仅让出这些上身控制器；不停止 joint_state_broadcaster 或外部策略。
+    joint_pause: [ocs2_arm_controller, left_gripper_controller, right_gripper_controller]
+    ee_required: [ocs2_arm_controller, left_gripper_controller, right_gripper_controller]
+    restore_after_joints: false
+  ee:
+    source: fk_command
+    transport: pose
+    target_frame: base_link
+    topics: {left: left_target, right: right_target}
+    tcp_frames: {left: left_tcp, right: right_tcp}
+    feedback_topics: {left: left_current_target, right: right_current_target}
+    joint_state_topic: joint_states
+    tf_topic: tf
+    tf_static_topic: tf_static
+    max_tf_age_sec: 0.25
+    feedback_timeout_sec: 3.0
+    mode_settle_sec: 0.5
+    fsm:
+      state_topic: fsm_state
+      command_topic: fsm_command
+      required_state: 3
+      transitions: [2, 3]
+  grippers:
+    # 与 adaptive_gripper_controller 的 closed/open 行程对应，不从数据极值推断。
+    left:
+      joint: left_gripper_joint
+      topic: left_gripper_controller/target_percent
+      position_at_zero: -0.02
+      position_at_one: 0.0245
+    right:
+      joint: right_gripper_joint
+      topic: right_gripper_controller/target_percent
+      position_at_zero: -0.02
+      position_at_one: 0.0245

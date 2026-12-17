@@ -1,0 +1,46 @@
+---
+name: fasim-sdg-onboarding
+description: 对 FaSim SDG、Isaac 内置运控、motion-generation 和 LeRobot 采训推做环境问诊、接入配置及验收；适用于同组交接、已有部分环境、从已有仿真场景以配置接入新机器人任务（含项目级编排）和数据闭环排查。
+---
+
+# SDG 接入与交接
+
+先确认用户要部署插件、接入项目、验证编排、采集、训练还是评测策略。按已有环境和本次目标选读[现行手册](../../../docs/SDG_HANDBOOK.md)与下列参考页。已有结论可复用，缺少任务语义时再询问机型、目标、底盘参与方式和成功条件。
+
+## 盘点与安装
+
+从 FaSim 根目录执行，按实际位置替换路径。盘点脚本只读文件和 Git 状态，不加载 ROS 或启动仿真。
+
+```bash
+python3 .cursor/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
+  --fasim "$PWD" --lerobot "$HOME/lerobot_ros2" \
+  --ros-ws "$HOME/ros2_ws" --isaacsim "${ISAACSIM_DIR:-$HOME/isaacsim}"
+./init.sh --check-sdg
+```
+
+- 先查仓库分支、工作区、递归子模块和本机覆盖。`+` 表示子模块与父仓指针不同。保留未提交内容，不把更新全部仓库或切到 main 当作安装步骤。
+- 需要补装插件时使用 `./init.sh --install-sdg`，然后重启 Isaac。该命令同时安装舵轮、内置 ROS2 Control 和 SDG 扩展。菜单 5 还更改启动环境与脚本授权，按实际需要选用。
+- 正式入口为 `exts/fasim.replicator.sdg/scripts/sdg.sh`。先查 `configure --show`，核对同一数据根、runtime 目录和编排仓库。静态检查不能证明扩展在线，启动后用 `doctor` 核对 socket。
+
+## 按缺口读资料
+
+| 当前缺口 | 只读相关材料 |
+|---|---|
+| 分支／依赖／启动配置不清楚 | [环境检查](references/environment.md) |
+| 已建新场景，需要生成项目内编排包并接 SDG（例如 W2） | [配置接入工作流](references/new-project.md)，再按缺口读 integration |
+| 同事运控已完成，尚未接内部节点、SDG 或编排 | [接入与验收 A—C](references/integration.md) |
+| 环境已配好，需要日常菜单操作／批次管理 | [交互操作交接](references/interactive.md) |
+| 批量采集、数据转换、ACT 或在线推理 | [采训推与快速验证](references/training-inference.md) |
+| 主线之外的误判、历史故障、数据工具或本机包装脚本 | [调试补充](references/troubleshooting.md) |
+| 双足腿部策略、控制权、站立与编排干扰 | [双足人形](references/humanoid.md) |
+
+## 按目标验收
+
+1. **资产与控制权**。用 `run.sh` 选择 Newton 入口与 `newton-physx`，确认切到 PhysX 后再加载场景。G1 先接站立策略，G1D 和 W2 直接 Play。`ROS=fiveages` 对应内部控制器，避免重复启动外部 controller manager。核对控制器、TF、相机、TCP 和夹爪。描述包更新后核对 USD 与 planning URDF 的安装点。
+2. **编排**。先查项目 `motion/<型号>/robot.yaml`、`task_configs`、隐藏 `.meta` 和 SDG 任务的 `motion.workspace`。运行 `motion --check --robot <robot> --task <task>`，再依目标验证单步与完整动作。保留 `--no-reset --no-ensure-ros2-stack`。懒加载报错先看首条异常及 `lerobot_ros2/init.sh doctor` 显示的消息来源。
+3. **采集**。使用独立批次，先核对布局与物体初态，再测试完整采集。新任务按需要使用[随机化 v2](../../../docs/sdg/SDG_RANDOMIZATION_V2.md)。活动物体使用 `tracked_prims`，回合内固定的白框用 `static_prims`。区分退出码、[任务成功](../../../docs/sdg/SDG_PLACEMENT_COMPLETION.md)和数据质量。检查三路或实际配置的相机、关节、时间戳、末端和物体。复测失败布局时保持原阈值和采样目标。
+4. **导出与策略**。先区分实测关节、驱动目标 FK 和控制器上游 EE 参考，再核对[导出契约](../../../docs/sdg/SDG_EXPORT_CONTRACT.md)的夹爪端点、坐标变换和四元数。编排用 `.venv`，训练和导出用 `.venv-train`。分开报告离线验证、在线通信与实际任务成功。W2 有旧装配的 110 回合训练记录，完整策略仍未通过验收。
+
+## 交付
+
+新场景优先复用已有动作和项目配置。当前接口无法表达需求时，说明缺口和影响范围。按授权范围操作，用户只要预检时不要启动运动或采集。记录已查版本、改动、实际验证、未验证项和下一条可执行命令。新项目在资产目录维护 `SDG_ONBOARDING.md`，历史案例查[归档索引](../../../docs/archive/README.md)。

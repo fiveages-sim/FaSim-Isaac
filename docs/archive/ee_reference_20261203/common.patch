@@ -1,0 +1,208 @@
+diff --git a/libraries/ocs2_controller_common/CMakeLists.txt b/libraries/ocs2_controller_common/CMakeLists.txt
+index bc2644f..5f7b3e7 100644
+--- a/libraries/ocs2_controller_common/CMakeLists.txt
++++ b/libraries/ocs2_controller_common/CMakeLists.txt
+@@ -35,6 +35,7 @@ find_package(ocs2_wheel_humanoid QUIET)
+ find_package(lina_planning QUIET)
+ 
+ add_library(${PROJECT_NAME} SHARED
++    src/telemetry/EeReferenceCapture.cpp
+     src/reference/HomeJointReferenceManager.cpp
+     src/reference/PoseBasedReferenceManager.cpp
+     src/visualization/Ocs2PinocchioVisualizer.cpp
+--- /dev/null
++++ b/libraries/ocs2_controller_common/include/ocs2_controller_common/telemetry/EeReferenceCapture.h
+@@ -0,0 +1,29 @@
++#pragma once
++
++#include <cstdint>
++
++// In-process observational ABI. No ROS, Python calls, allocation or blocking I/O
++// in publish/read. Values are copies, never references into MRT-owned storage.
++struct Ocs2EeReferenceSample {
++    uint64_t epoch, sequence, policy_generation, dropped;
++    double control_time, period, policy_time, future_time;
++    uint32_t reference_valid, arm_mask, coupled, fsm;
++    uint64_t planned_mode;
++    double pose[14];          // left/right xyz + xyzw, reference at control_time
++    double future_pose[14];   // reference at command look-ahead time
++    char frame[64], left_tcp[64], right_tcp[64];
++};
++
++extern "C" {
++uint32_t ocs2_ee_capture_abi();
++uint32_t ocs2_ee_capture_size();
++// Lifecycle calls: registration is separate from enabling a reader.
++uint64_t ocs2_ee_capture_register(const char* channel);
++void ocs2_ee_capture_unregister(uint64_t handle);
++uint64_t ocs2_ee_capture_acquire(const char* channel);
++void ocs2_ee_capture_release(uint64_t handle);
++int ocs2_ee_capture_requested(uint64_t handle);
++// Return 1=copy succeeded, 0=no sample/contention, -1=expired handle/ABI size.
++int ocs2_ee_capture_publish(uint64_t handle, const Ocs2EeReferenceSample* sample);
++int ocs2_ee_capture_read(uint64_t handle, Ocs2EeReferenceSample* sample, uint32_t size);
++}
+--- /dev/null
++++ b/libraries/ocs2_controller_common/src/telemetry/EeReferenceCapture.cpp
+@@ -0,0 +1,107 @@
++#include "ocs2_controller_common/telemetry/EeReferenceCapture.h"
++
++#include <array>
++#include <atomic>
++#include <cstring>
++#include <mutex>
++#include <type_traits>
++
++namespace {
++constexpr size_t kSlots = 16;
++struct Slot {
++    std::atomic<uint64_t> handle{0};
++    std::atomic<unsigned> readers{0};
++    std::atomic<uint64_t> dropped{0};
++    char channel[192]{};
++    Ocs2EeReferenceSample sample{};
++};
++std::array<Slot, kSlots> slots;
++std::mutex mutex;
++uint64_t generation = 0;
++Slot& slotFor(uint64_t handle) { return slots[(handle - 1) % kSlots]; }
++static_assert(std::is_standard_layout_v<Ocs2EeReferenceSample>);
++static_assert(std::is_trivially_copyable_v<Ocs2EeReferenceSample>);
++static_assert(std::atomic<uint64_t>::is_always_lock_free);
++}
++extern "C" {
++uint32_t ocs2_ee_capture_abi() { return 1; }
++uint32_t ocs2_ee_capture_size() { return sizeof(Ocs2EeReferenceSample); }
++uint64_t ocs2_ee_capture_register(const char* channel) {
++    if (!channel || !*channel || std::strlen(channel) >= sizeof(Slot::channel)) return 0;
++    std::lock_guard<std::mutex> lock(mutex);
++    for (const auto& slot : slots) {
++        if (slot.handle.load() && std::strcmp(slot.channel, channel) == 0) return 0;
++    }
++    for (size_t i = 0; i < kSlots; ++i) {
++        auto& slot = slots[i];
++        if (slot.handle.load()) continue;
++        std::strcpy(slot.channel, channel);
++        slot.sample = {};
++        slot.readers.store(0);
++        slot.dropped.store(0);
++        const uint64_t handle = (++generation) * kSlots + i + 1;
++        slot.handle.store(handle);
++        return handle;
++    }
++    return 0;
++}
++void ocs2_ee_capture_unregister(uint64_t handle) {
++    if (!handle) return;
++    std::lock_guard<std::mutex> lock(mutex);
++    auto& slot = slotFor(handle);
++    if (slot.handle.load() == handle) {
++        slot.readers.store(0);
++        slot.handle.store(0);
++        slot.sample = {};
++    }
++}
++uint64_t ocs2_ee_capture_acquire(const char* channel) {
++    if (!channel) return 0;
++    std::lock_guard<std::mutex> lock(mutex);
++    for (auto& slot : slots) {
++        if (slot.handle.load() && std::strcmp(slot.channel, channel) == 0) {
++            slot.readers.fetch_add(1);
++            return slot.handle.load();
++        }
++    }
++    return 0;
++}
++void ocs2_ee_capture_release(uint64_t handle) {
++    if (!handle) return;
++    std::lock_guard<std::mutex> lock(mutex);
++    auto& slot = slotFor(handle);
++    if (slot.handle.load() == handle && slot.readers.load()) slot.readers.fetch_sub(1);
++}
++int ocs2_ee_capture_requested(uint64_t handle) {
++    if (!handle) return 0;
++    const auto& slot = slotFor(handle);
++    return slot.handle.load() == handle && slot.readers.load() != 0;
++}
++int ocs2_ee_capture_publish(uint64_t handle, const Ocs2EeReferenceSample* sample) {
++    if (!handle || !sample) return -1;
++    auto& slot = slotFor(handle);
++    std::unique_lock<std::mutex> lock(mutex, std::try_to_lock);
++    if (!lock.owns_lock()) {
++        if (slot.handle.load() == handle) slot.dropped.fetch_add(1);
++        return 0;
++    }
++    if (slot.handle.load() != handle) return -1;
++    if (!slot.readers.load()) return 0;
++    const uint64_t seq = slot.sample.sequence + 1;
++    slot.sample = *sample;
++    slot.sample.epoch = handle;
++    slot.sample.sequence = seq;
++    slot.sample.dropped = slot.dropped.load();
++    return 1;
++}
++int ocs2_ee_capture_read(uint64_t handle, Ocs2EeReferenceSample* sample, uint32_t size) {
++    if (!handle || !sample || size != sizeof(*sample)) return -1;
++    std::unique_lock<std::mutex> lock(mutex, std::try_to_lock);
++    if (!lock.owns_lock()) return 0;
++    const auto& slot = slotFor(handle);
++    if (slot.handle.load() != handle) return -1;
++    if (!slot.sample.sequence) return 0;
++    *sample = slot.sample;
++    return 1;
++}
++}
+--- /dev/null
++++ b/libraries/ocs2_controller_common/test/test_ee_reference_capture.cpp
+@@ -0,0 +1,51 @@
++#include <ocs2_controller_common/telemetry/EeReferenceCapture.h>
++#include <atomic>
++#include <cassert>
++#include <iostream>
++#include <thread>
++
++int main() {
++    assert(ocs2_ee_capture_abi() == 1);
++    assert(ocs2_ee_capture_size() == sizeof(Ocs2EeReferenceSample));
++    auto producer = ocs2_ee_capture_register("/test/controller");
++    assert(producer && !ocs2_ee_capture_requested(producer));
++    assert(!ocs2_ee_capture_register("/test/controller"));
++    auto reader = ocs2_ee_capture_acquire("/test/controller");
++    assert(reader == producer && ocs2_ee_capture_requested(producer));
++    Ocs2EeReferenceSample received{};
++    assert(ocs2_ee_capture_read(reader, &received, sizeof(received)) == 0);
++    std::atomic<bool> done{false};
++    std::thread writer([&] {
++        for (int i=1; i<=100000; ++i) {
++            Ocs2EeReferenceSample sample{};
++            sample.policy_generation = i;
++            for (double& value: sample.pose) value = i;
++            ocs2_ee_capture_publish(producer, &sample);
++        }
++        done = true;
++    });
++    unsigned reads = 0;
++    uint64_t seq = 0;
++    while (!done) {
++        if (ocs2_ee_capture_read(reader, &received, sizeof(received)) != 1) continue;
++        assert(received.sequence >= seq);
++        seq = received.sequence;
++        for (double value: received.pose) assert(value == received.policy_generation);
++        ++reads;
++    }
++    writer.join();
++    // Publish once without contention to flush the final dropped-attempt counter.
++    Ocs2EeReferenceSample final{};
++    assert(ocs2_ee_capture_publish(producer, &final) == 1);
++    assert(ocs2_ee_capture_read(reader, &received, sizeof(received)) == 1);
++    assert(received.sequence + received.dropped == 100001);
++    ocs2_ee_capture_release(reader);
++    assert(!ocs2_ee_capture_requested(producer));
++    ocs2_ee_capture_unregister(producer);
++    auto next = ocs2_ee_capture_register("/test/controller");
++    assert(next != producer);
++    assert(ocs2_ee_capture_read(reader, &received, sizeof(received)) == -1);
++    ocs2_ee_capture_unregister(next);
++    std::cout << "coherent reads=" << reads << ", writes=" << received.sequence
++              << ", nonblocking drops=" << received.dropped << "\n";
++}

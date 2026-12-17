@@ -1,0 +1,764 @@
+--- a/exts/fasim.replicator.sdg/configs/unitree_g1d/robot.yaml
++++ b/exts/fasim.replicator.sdg/configs/unitree_g1d/robot.yaml
+@@ -60,7 +60,7 @@
+ #   **末端指令位姿**。若直接发实测末端（left_pos），运控会再掉一次稳态误差
+ #   —— 这就是「右手抓试管稳定偏下」的成因。
+ #
+-#   当前末端指令标签通过 FK 计算，不依赖控制器内部参考采集接口：
++#   默认标签仍通过 FK 计算；可选 controller_reference 另记控制器参考用于验收：
+ #   用**运控自己加载的那份 planning URDF** 做正解，与 OCS2 的 eeFrame 同源。
+ #
+ # 迁移到新机器人
+@@ -83,3 +83,13 @@
+   ee_frames:
+     left: left_tcp
+     right: right_tcp
++
++# Experimental, observational only. Requires rebuilt in-process WBC controller.
++# Set enabled=false to use the archived FK-only capture path.
++controller_reference:
++  enabled: true
++  controller: /ocs2_wbc_controller
++  frame: world
++  left_tcp: left_tcp
++  right_tcp: right_tcp
++  max_age_sec: 0.015
+--- a/exts/fasim.replicator.sdg/fasim/replicator/sdg/types.py
++++ b/exts/fasim.replicator.sdg/fasim/replicator/sdg/types.py
+@@ -57,6 +57,7 @@
+     #: 迁移新机器人：改 ``ee_frames``（对应 .info 的 eeFrame/eeFrame1）即可，
+     #: ``urdf: auto`` 会从运控缓存自动找。
+     planning: dict[str, Any] = field(default_factory=dict)
++    controller_reference: dict[str, Any] = field(default_factory=dict)
+     gripper_joints: tuple[str, ...] = ()
+     expected_dof_count: int | None = None
+ 
+--- a/exts/fasim.replicator.sdg/fasim/replicator/sdg/config_io.py
++++ b/exts/fasim.replicator.sdg/fasim/replicator/sdg/config_io.py
+@@ -94,6 +94,7 @@
+                     for k, v in (planning.get("ee_frames") or {}).items()
+                 },
+             },
++            controller_reference=dict(raw.get("controller_reference") or {}),
+             gripper_joints=tuple(str(j) for j in (raw.get("gripper_joints") or ())),
+             expected_dof_count=raw.get("expected_dof_count"),
+         )
+--- a/exts/fasim.replicator.sdg/fasim/replicator/sdg/pack.py
++++ b/exts/fasim.replicator.sdg/fasim/replicator/sdg/pack.py
+@@ -167,6 +167,12 @@
+             for k in keys:
+                 if k.endswith("_rgb") or k.endswith("_depth"):
+                     has_cam = True
++
++            # Optional reference telemetry is kept in its own namespace. Never replace
++            # *_cmd_pos/FK or infer a training label from a merely fresh reference.
++            for key in keys:
++                if key.startswith("controller_ref/"):
++                    cols.setdefault(key, []).append(np.asarray(z[key]).copy())
+ 
+             # 关节
+             if "joint_pos" in keys:
+@@ -463,6 +469,16 @@
+         except Exception as exc:  # noqa: BLE001
+             _log(f"  WARN 反算末端指令位姿失败（EE 回放会偏下）: {exc}")
+ 
++    reference_keys = [key for key in cols if key.startswith("controller_ref/")]
++    for key in reference_keys:
++        if len(cols[key]) != n:
++            raise ValueError(f"Incomplete controller reference field {key}: {len(cols[key])}/{n}")
++        payload[key] = np.stack(cols[key])
++    if reference_keys:
++        payload["meta"] = np.array(json.dumps({**json.loads(str(payload["meta"])),
++            "controller_reference": meta.get("controller_reference"),
++            "controller_reference_used_as_action": False}, ensure_ascii=False))
++
+     # 下发目标关节角 —— 回放用它。
+     if joint_pos_cmd is not None:
+         payload["joint_pos_cmd"] = joint_pos_cmd
+--- a/exts/fasim.replicator.sdg/scripts/live_capture.py
++++ b/exts/fasim.replicator.sdg/scripts/live_capture.py
+@@ -22,7 +22,7 @@
+ ==============
+ ros2_control（``ROS=fiveages`` 变体）跑在 **Isaac 进程内**，
+ 由物理 post-step 推进 read/update/write（可按 update_rate 降频）。本模块与其
+-回调顺序不作为严格同步保证。当前记录关节驱动目标，离线通过 FK 生成末端指令。本模块：
++回调顺序不作为同步保证；可选 EE reference 通道另记录两侧时间与差值。本模块：
+ 
+ - **不自己开循环**，挂 ``physics step`` 事件回调；
+ - 回调里只 ``annotator.get_data()``（读已有缓冲） + ``np.savez``；同步落盘有开销，必须实测物理步耗时；
+@@ -509,6 +509,11 @@
+ 
+     robot = load_robot_config(robot_key)
+     task = load_task_config(robot_key, task_key)
++    if robot.controller_reference.get("enabled", False):
++        from fasim.replicator.sdg.controller_reference import ReferenceReader
++        probe = ReferenceReader(robot.controller_reference)
++        probe.close()  # Validate before creating directories/camera attachments.
++
+     if str(out_dir or "").strip():
+         out = Path(str(out_dir)).expanduser().resolve()
+     else:
+@@ -851,6 +856,23 @@
+         )
+         _log(f"WARN 读不到场景物理步长，按 {setting_hz:g} Hz 记（{physics_src}）")
+ 
++    reference_reader = None
++    if robot.controller_reference.get("enabled", False):
++        from fasim.replicator.sdg.controller_reference import ReferenceReader
++        # Fail explicitly before arming, rather than silently producing an FK-only test batch.
++        try:
++            reference_reader = ReferenceReader(robot.controller_reference)
++        except Exception:
++            for cam in cams:
++                for key in ("rgb", "depth"):
++                    if cam.get(key) is not None:
++                        try:
++                            cam[key].detach(cam["rp"])
++                        except Exception:
++                            pass
++            raise
++        _log(f"EE reference 只读采集已启用: {reference_reader.channel}；FK 标签保持不变")
++
+     # Snapshot the configured model outside the per-step path. Failure must not
+     # block non-FK capture, but is recorded rather than silently selecting later.
+     fk_model = None
+@@ -867,6 +889,7 @@
+         _log(f"WARN 无法固定 FK 模型快照: {exc}")
+ 
+     _S.update(
++        reference_reader=reference_reader,
+         armed=True, cameras=cams, out=out, every=max(1, int(every)),
+         # **每次 arm 必须重置逐帧自检状态**。`_S` 是模块级字典，跨会话存活；
+         # 若不重置，第二次采集的 samples 会从上次的累计继续涨
+@@ -929,6 +952,11 @@
+                 "sim_step": _S["step"],
+                 "wall_time": time.monotonic() - _S["t0"],
+             }
++            reader = _S.get("reference_reader")
++            if reader is not None:
++                from isaacsim.core.simulation_manager import SimulationManager
++                payload.update(reader.read(float(SimulationManager.get_simulation_time()),
++                                           int(SimulationManager.get_num_physics_steps())))
+             for cam in _S["cameras"]:
+                 rgb = cam["rgb"].get_data()
+                 if rgb is not None:
+@@ -1138,8 +1166,16 @@
+             return
+         _emit_frame("physics")
+ 
+-    sub = omni.physx.get_physx_interface().subscribe_physics_step_events(_on_physics_step)
+-    _S["sub"] = sub
++    try:
++        if reference_reader is not None:
++            from fasim.replicator.sdg.capture_phase import PhysicsCaptureSubscription
++            sub = PhysicsCaptureSubscription(reference_reader, _on_physics_step, robot.controller_reference)
++        else:
++            sub = omni.physx.get_physx_interface().subscribe_physics_step_events(_on_physics_step)
++        _S["sub"] = sub
++    except Exception:
++        stop_capture()
++        raise
+ 
+     # **立即写一份 session.json**，而不是只在 stop 时写。
+     #
+@@ -1157,6 +1193,7 @@
+                 "planning": dict(robot.planning),
+                 "fk_model": fk_model,
+                 "fk_model_error": fk_model_error,
++                "controller_reference": reference_reader.metadata() if reference_reader else None,
+                 "status": "capturing",       # stop 时改为 written
+                 # 设定值（决定时间轴）
+                 "physics_dt": physics_dt,
+@@ -1263,6 +1300,9 @@
+     except Exception as exc:  # noqa: BLE001
+         _log(f"WARN 退订失败: {exc}")
+ 
++    if _S.get("reference_reader") is not None:
++        _S["reference_reader"].close()
++
+     # ---- 相机清理：**只 detach annotator，不 destroy render product** ----
+     #
+     # 为什么不能 destroy（实测 + 读 Isaac 源码确认）：
+@@ -1313,6 +1353,8 @@
+         "planning": _S.get("planning"),
+         "fk_model": _S.get("fk_model"),
+         "fk_model_error": _S.get("fk_model_error"),
++        "controller_reference": (_S["reference_reader"].metadata()
++                                 if _S.get("reference_reader") else None),
+         "frames_saved": _S["saved"],
+         "physics_steps": _S["step"],
+         "steps_skipped": _S["skipped"],
+@@ -1379,6 +1421,8 @@
+     _log(f"停止 —— 共 {info['frames_saved']} 帧 / {info['physics_steps']} 物理步 "
+          f"({info['duration_sec']:.1f}s)")
+     _log(f"产物: {out}")
++    if info.get("controller_reference"):
++        _log("EE reference: " + json.dumps(info["controller_reference"], ensure_ascii=False))
+     if info["frames_saved"] == 0:
+         _log("WARN 一帧都没存 —— 检查是否真的在跑仿真（timeline 是否 PLAY）")
+ 
+@@ -1387,7 +1431,7 @@
+     if not info["joint_cmd_recorded"]:
+         _log("WARN 没采到 joint_pos_cmd（下发目标）—— 回放只能回退实测值")
+ 
+-    _S.update(armed=False, sub=None, cameras=[], out=None, records=[],
++    _S.update(armed=False, sub=None, cameras=[], out=None, records=[], reference_reader=None,
+               # 完成检测状态一并清掉：虽然下次 arm_capture 的 _S.update
+               # 也会重置，但这里清掉可以避免「stop 后 status 仍报 done」
+               # 这种让人困惑的中间态（status 在 armed=False 时本就不读它们，
+--- a/exts/fasim.replicator.sdg/scripts/cli.py
++++ b/exts/fasim.replicator.sdg/scripts/cli.py
+@@ -1549,6 +1549,27 @@
+     _log("=" * 62)
+     _log(f"体检: {path.name}   {n} 帧")
+     _log("=" * 62)
++
++    from fasim.replicator.sdg.controller_reference import summarize_episode
++    reference_report = summarize_episode(z)
++    if reference_report["present"]:
++        _log("\n[实验] 控制器 EE 参考（独立于 FK 标签）")
++        r = reference_report
++        _log(f"  全部 {r['frames']} 帧；双臂参考有效 {r['valid']} 帧；"
++             f"左臂有效 {r['valid_per_arm']['left']}，右臂有效 {r['valid_per_arm']['right']}")
++        _log(f"  双臂有效且时间戳相同 {r['valid_same_tick']}；双臂有效但时间戳不同 {r['valid_different_timestamp']}")
++        _log(f"  全部帧时间戳相同 {r['same_tick']}（包含 HOME/HOLD，不能当作有效参考数）")
++        if r['cycle_observed'] is None:
++            _log("  物理步内更新观测: 旧数据未记录，无法凭 same_tick 推断")
++        else:
++            _log(f"  物理步内恰好更新一次 {r['cycle_observed']} 帧；其中双臂参考有效 {r['valid_cycle_observed']} 帧")
++        _log(f"  耦合参考 {r['coupled_frames']} 帧；状态分布 {r['statuses']}")
++        _log(f"  快照年龄范围 {r['age_ms_range']} ms；控制器 period=0：{r['zero_period_frames']} 帧")
++        _log(f"  period 分布(ms): {r['period_ms_histogram']}")
++        _log(f"  同 epoch 序号倒退 {r['sequence_regressions']}，重复 {r['sequence_repeats']}；"
++             f"生产端丢写 {r['producer_drops']}；读取耗时 P95 {r['read_us_p95']:.1f} μs")
++        _log("  单臂模式不代表丢数据；HOME/HOLD 可没有笛卡尔参考。时间戳相同也不等于已证明同一物理步。")
++        _log("  本版不将此字段用于训练/回放，需人工验收对齐与参考语义。")
+ 
+     # ---- 1) 末端是动态还是死值 ----
+     _log("\n[1] 末端位姿是否真实")
+@@ -1778,7 +1799,7 @@
+     elif incomplete:
+         _log("结论: 已执行的完整性检查通过，但检查未完成")
+     else:
+-        _log("结论: 已执行的数据完整性检查通过；任务效果需单独验收")
++        _log("结论: 已执行的数据完整性检查通过；参考同步与任务效果需单独验收")
+     for reason in incomplete:
+         _log(f"  未完成: {reason}")
+     _log("=" * 62)
+--- /dev/null
++++ b/exts/fasim.replicator.sdg/fasim/replicator/sdg/controller_reference.py
+@@ -0,0 +1,236 @@
++"""Optional in-process OCS2 reference capture; never substitutes FK implicitly.
++
++The controller owns the producer. Load ONLY an already mapped common library:
++loading another workspace's .so would create an empty second registry.
++"""
++from __future__ import annotations
++
++import ctypes as ct
++from pathlib import Path
++import math
++import time
++
++import numpy as np
++
++PREFIX = "controller_ref/"
++
++
++class Sample(ct.Structure):
++    _fields_ = [
++        *[(k, ct.c_uint64) for k in ("epoch", "sequence", "policy_generation", "dropped")],
++        *[(k, ct.c_double) for k in ("control_time", "period", "policy_time", "future_time")],
++        *[(k, ct.c_uint32) for k in ("reference_valid", "arm_mask", "coupled", "fsm")],
++        ("planned_mode", ct.c_uint64),
++        ("pose", ct.c_double * 14), ("future_pose", ct.c_double * 14),
++        ("frame", ct.c_char * 64), ("left_tcp", ct.c_char * 64), ("right_tcp", ct.c_char * 64),
++    ]
++
++
++def mapped_library() -> str:
++    paths = set()
++    for line in Path("/proc/self/maps").read_text().splitlines():
++        fields = line.split(maxsplit=5)
++        if len(fields) == 6 and Path(fields[5]).name == "libocs2_controller_common.so":
++            paths.add(fields[5])
++    if len(paths) != 1:
++        raise RuntimeError("EE reference capture needs one loaded in-process "
++                           f"libocs2_controller_common.so, found {len(paths)}. "
++                           "Restart Isaac with the rebuilt workspace; external controllers are not supported by this v1 reader.")
++    return paths.pop()
++
++
++def bind_library(path: str):
++    lib = ct.CDLL(path)
++    lib.ocs2_ee_capture_abi.restype = ct.c_uint32
++    lib.ocs2_ee_capture_size.restype = ct.c_uint32
++    if lib.ocs2_ee_capture_abi() != 1 or lib.ocs2_ee_capture_size() != ct.sizeof(Sample):
++        raise RuntimeError("EE reference capture ABI mismatch; rebuild and restart Isaac")
++    lib.ocs2_ee_capture_acquire.argtypes = [ct.c_char_p]
++    lib.ocs2_ee_capture_acquire.restype = ct.c_uint64
++    lib.ocs2_ee_capture_release.argtypes = [ct.c_uint64]
++    lib.ocs2_ee_capture_release.restype = None
++    lib.ocs2_ee_capture_read.argtypes = [ct.c_uint64, ct.POINTER(Sample), ct.c_uint32]
++    lib.ocs2_ee_capture_read.restype = ct.c_int
++    return lib
++
++
++class ReferenceReader:
++    def __init__(self, config: dict, *, library=None):
++        self.channel = str(config["controller"])
++        self.frame = str(config["frame"])
++        self.left_tcp = str(config["left_tcp"])
++        self.right_tcp = str(config["right_tcp"])
++        self.max_age = float(config.get("max_age_sec", 0.015))
++        if not math.isfinite(self.max_age) or self.max_age <= 0:
++            raise ValueError("controller_reference.max_age_sec must be finite and positive")
++        self.library = library or mapped_library()
++        self.lib = bind_library(self.library)
++        self.handle = self.lib.ocs2_ee_capture_acquire(self.channel.encode())
++        if not self.handle:
++            raise RuntimeError(f"No EE reference producer {self.channel!r} in this Isaac process")
++        self.counts = {}
++        self.read_us = []
++        self.max_abs_age = 0.0
++        self.before = None
++        self.bracket_counts = {}
++
++    def close(self):
++        if self.handle:
++            self.lib.ocs2_ee_capture_release(self.handle)
++            self.handle = 0
++
++    def metadata(self):
++        return dict(abi=1, source="active_mrt_command_reference", transport="in_process_c_abi",
++                    controller=self.channel, frame=self.frame, left_tcp=self.left_tcp,
++                    right_tcp=self.right_tcp, quaternion="xyzw", max_age_sec=self.max_age,
++                    library=self.library, status_counts=dict(self.counts),
++                    max_abs_age_sec=self.max_abs_age,
++                    cycle_observation_counts=dict(self.bracket_counts),
++                    read_us_p95=float(np.percentile(self.read_us, 95)) if self.read_us else None,
++                    note="Observational only. Does not replace FK/export labels; same_tick is timestamp equality, not proof of physics-cycle alignment.")
++
++    def begin_physics_step(self, sim_time: float, physics_step: int):
++        """Nonblocking pre-step observation; never write time into the controller."""
++        sample = Sample()
++        rc = self.lib.ocs2_ee_capture_read(self.handle, ct.byref(sample), ct.sizeof(sample))
++        self.before = (rc, sample.epoch, sample.sequence, sample.dropped, sim_time, physics_step)
++
++    def read(self, sim_time: float, physics_step: int) -> dict:
++        started = time.perf_counter_ns()
++        sample = Sample()
++        rc = self.lib.ocs2_ee_capture_read(self.handle, ct.byref(sample), ct.sizeof(sample))
++        payload = {
++            PREFIX+"sample_sim_time": np.float64(sim_time),
++            PREFIX+"physics_step": np.int64(physics_step),
++            PREFIX+"valid": np.bool_(False), PREFIX+"same_tick": np.bool_(False),
++            PREFIX+"valid_arms": np.zeros(2, dtype=bool),
++            PREFIX+"age_sec": np.float64(np.nan),
++            PREFIX+"pose": np.full((2, 7), np.nan),
++            PREFIX+"future_pose": np.full((2, 7), np.nan),
++        }
++        cycle_status = "not_observed"
++        updates = -1
++        before_time = float("nan")
++        before_step = -1
++        if self.before:
++            before_rc, epoch, sequence, dropped, before_time, before_step = self.before
++            if rc != 1 or before_rc != 1:
++                cycle_status = "snapshot_unavailable"
++            elif sample.epoch != epoch:
++                cycle_status = "producer_restarted"
++            elif physics_step != before_step + 1 or not (sim_time > before_time):
++                cycle_status = "physics_step_mismatch"
++            elif sample.dropped != dropped:
++                cycle_status = "producer_drop_in_cycle"
++            else:
++                updates = int(sample.sequence) - sequence
++                cycle_status = ("one_update_in_cycle" if updates == 1 else
++                                "no_update_in_cycle" if updates == 0 else "unexpected_update_count")
++        payload[PREFIX+"cycle_status"] = cycle_status
++        payload[PREFIX+"updates_in_cycle"] = np.int64(updates)
++        payload[PREFIX+"cycle_observed"] = np.bool_(cycle_status == "one_update_in_cycle")
++        payload[PREFIX+"cycle_start_sim_time"] = np.float64(before_time)
++        payload[PREFIX+"cycle_start_physics_step"] = np.int64(before_step)
++        self.bracket_counts[cycle_status] = self.bracket_counts.get(cycle_status, 0) + 1
++        # Keep a constant schema even in HOME/HOLD, pause/reload and reader contention.
++        for name, _ in Sample._fields_:
++            value = getattr(sample, name)
++            if name in ("pose", "future_pose"):
++                continue
++            payload[PREFIX+name] = value.decode() if isinstance(value, bytes) else np.asarray(value)
++        if rc != 1:
++            status = "producer_expired" if rc < 0 else "unavailable_or_busy"
++        else:
++            age = sim_time - sample.control_time
++            payload[PREFIX+"age_sec"] = np.float64(age)
++            payload[PREFIX+"same_tick"] = np.bool_(math.isfinite(age) and abs(age) <= 1e-6)
++            if math.isfinite(age):
++                self.max_abs_age = max(self.max_abs_age, abs(age))
++            pose = np.ctypeslib.as_array(sample.pose).reshape(2, 7).copy()
++            future = np.ctypeslib.as_array(sample.future_pose).reshape(2, 7).copy()
++            if not math.isfinite(age) or age < -1e-6 or age > self.max_age + 1e-9:
++                status = "clock_mismatch_or_stale"
++            elif (sample.frame.decode(), sample.left_tcp.decode(), sample.right_tcp.decode()) != (self.frame, self.left_tcp, self.right_tcp):
++                status = "frame_mismatch"
++            elif sample.reference_valid != 1:
++                status = "reference_sampling_error" if sample.reference_valid == 2 else "no_cartesian_reference"
++            elif not (np.isfinite(pose).all() and np.isfinite(future).all()):
++                status = "nonfinite_reference"
++            elif not (np.allclose(np.linalg.norm(pose[:, 3:], axis=1), 1, atol=1e-5) and
++                      np.allclose(np.linalg.norm(future[:, 3:], axis=1), 1, atol=1e-5)):
++                status = "invalid_quaternion"
++            else:
++                active = np.array([bool(sample.arm_mask & 1), bool(sample.arm_mask & 2)])
++                payload[PREFIX+"valid_arms"] = active & (not sample.coupled)
++                if sample.coupled:
++                    status = "coupled_reference"
++                elif not active.all():
++                    status = "partial_arm_reference"
++                else:
++                    status = "ok"
++                    payload[PREFIX+"valid"] = np.bool_(True)
++            # Raw reference remains inspectable even when freshness/frame/mode rejects it.
++            if sample.reference_valid == 1:
++                payload[PREFIX+"pose"] = pose
++                payload[PREFIX+"future_pose"] = future
++        payload[PREFIX+"status"] = status
++        self.counts[status] = self.counts.get(status, 0) + 1
++        elapsed = (time.perf_counter_ns() - started) / 1000
++        payload[PREFIX+"read_us"] = np.float64(elapsed)
++        # Bounded diagnostic storage, not an unbounded per-session timing log.
++        if len(self.read_us) < 4096:
++            self.read_us.append(elapsed)
++        return payload
++
++
++def summarize_episode(data) -> dict:
++    """Report reference coverage and clock quality separately; no action relabeling."""
++    if PREFIX+"valid" not in data:
++        return {"present": False}
++    valid = np.asarray(data[PREFIX+"valid"], dtype=bool)
++    statuses = np.asarray(data[PREFIX+"status"], dtype=str)
++    labels, counts = np.unique(statuses, return_counts=True)
++    same = np.asarray(data[PREFIX+"same_tick"], dtype=bool)
++    age = np.asarray(data[PREFIX+"age_sec"], dtype=float)
++    seq = np.asarray(data[PREFIX+"sequence"], dtype=np.int64)
++    epochs = np.asarray(data[PREFIX+"epoch"], dtype=np.int64)
++    got = seq > 0
++    finite = age[got & np.isfinite(age)]
++    mask = np.asarray(data[PREFIX+"arm_mask"], dtype=int)
++    coupled = np.asarray(data[PREFIX+"coupled"], dtype=bool)
++    reference = np.asarray(data[PREFIX+"reference_valid"]) == 1
++    if PREFIX+"valid_arms" in data:
++        arms = np.asarray(data[PREFIX+"valid_arms"], dtype=bool)
++    else:
++        # ABI-1 sessions conflated single-arm references and coupled semantics.
++        accepted = np.isin(statuses, ["ok", "coupled_or_inactive_arm", "partial_arm_reference"])
++        pose = np.asarray(data[PREFIX+"pose"])
++        future = np.asarray(data[PREFIX+"future_pose"])
++        numeric = (np.isfinite(pose).all(axis=2) & np.isfinite(future).all(axis=2)
++                   & np.isclose(np.linalg.norm(pose[:, :, 3:], axis=2), 1, atol=1e-5)
++                   & np.isclose(np.linalg.norm(future[:, :, 3:], axis=2), 1, atol=1e-5))
++        arms = np.column_stack(((mask & 1) != 0, (mask & 2) != 0))
++        arms &= (accepted & got & reference & ~coupled)[:, None] & numeric
++    same_epoch = (epochs[1:] == epochs[:-1]) & got[1:] & got[:-1]
++    period = np.asarray(data[PREFIX+"period"], dtype=float)
++    values, freqs = np.unique(np.round(period[got] * 1000, 3), return_counts=True)
++    cycle = np.asarray(data[PREFIX+"cycle_observed"], dtype=bool) if PREFIX+"cycle_observed" in data else None
++    return dict(present=True, frames=len(valid),
++                cycle_observed=int(cycle.sum()) if cycle is not None else None,
++                valid_cycle_observed=int((valid & cycle).sum()) if cycle is not None else None, valid=int(valid.sum()),
++                same_tick=int(same.sum()), valid_same_tick=int((valid & same).sum()),
++                valid_different_timestamp=int((valid & ~same).sum()),
++                valid_per_arm={side: int(arms[:, i].sum()) for i, side in enumerate(("left", "right"))},
++                active_reference_per_arm={side: int((got & reference & ((mask & bit) != 0)).sum())
++                                          for side, bit in (("left", 1), ("right", 2))},
++                coupled_frames=int((got & reference & coupled).sum()),
++                statuses=dict(zip(map(str, labels), map(int, counts))),
++                age_ms_range=[round(float(finite.min()*1000), 6), round(float(finite.max()*1000), 6)] if len(finite) else None,
++                producer_epochs=list(map(int, np.unique(epochs[got]))),
++                sequence_regressions=int(np.sum((np.diff(seq) < 0) & same_epoch)),
++                sequence_repeats=int(np.sum((np.diff(seq) == 0) & same_epoch)),
++                producer_drops=int(sum(np.max(np.asarray(data[PREFIX+"dropped"])[epochs == e])
++                                       for e in np.unique(epochs[got]))),
++                zero_period_frames=int((got & (period == 0)).sum()),
++                period_ms_histogram=dict(zip(map(str, values), map(int, freqs))),
++                read_us_p95=float(np.percentile(data[PREFIX+"read_us"], 95)) if len(valid) else None)
+--- /dev/null
++++ b/exts/fasim.replicator.sdg/fasim/replicator/sdg/capture_phase.py
+@@ -0,0 +1,34 @@
++"""Ordered Isaac physics callbacks, imported only while capture is active.
++
++Sequence bracketing observes whether the producer published inside a physics
++cycle. It does not change controller clocks or claim renderer synchronization.
++"""
++
++
++class PhysicsCaptureSubscription:
++    def __init__(self, reader, on_step, config):
++        from isaacsim.core.simulation_manager import SimulationManager, SimulationEvent
++        self.manager = SimulationManager
++        self.ids = []
++        try:
++            def before(dt, context):
++                reader.begin_physics_step(float(SimulationManager.get_simulation_time()),
++                                          int(SimulationManager.get_num_physics_steps()))
++
++            def after(dt, context):
++                on_step(dt)
++
++            self.ids.append(SimulationManager.register_callback(
++                before, event=SimulationEvent.PHYSICS_PRE_STEP,
++                order=int(config.get('pre_step_order', -1000))))
++            self.ids.append(SimulationManager.register_callback(
++                after, event=SimulationEvent.PHYSICS_POST_STEP,
++                order=int(config.get('post_step_order', 1000))))
++        except Exception:
++            self.unsubscribe()
++            raise
++
++    def unsubscribe(self):
++        ids, self.ids = self.ids, []
++        for uid in ids:
++            self.manager.deregister_callback(uid)
+--- /dev/null
++++ b/tests/test_sdg_controller_reference.py
+@@ -0,0 +1,139 @@
++"""Run native integration checks with SDG_EE_REFERENCE_LIBRARY pointing to a test bridge."""
++import ctypes as ct
++import json
++import os
++from pathlib import Path
++import sys
++
++import numpy as np
++import pytest
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'exts/fasim.replicator.sdg'))
++from fasim.replicator.sdg.controller_reference import PREFIX, Sample, ReferenceReader, summarize_episode
++
++
++@pytest.fixture
++def channel():
++    library = os.environ.get('SDG_EE_REFERENCE_LIBRARY')
++    if not library:
++        pytest.skip('native bridge not specified; see docs/SDG_EE_REFERENCE_CAPTURE_V1.md')
++    lib = ct.CDLL(library)
++    lib.ocs2_ee_capture_register.argtypes = [ct.c_char_p]
++    lib.ocs2_ee_capture_register.restype = ct.c_uint64
++    lib.ocs2_ee_capture_unregister.argtypes = [ct.c_uint64]
++    lib.ocs2_ee_capture_publish.argtypes = [ct.c_uint64, ct.POINTER(Sample)]
++    handle = lib.ocs2_ee_capture_register(b'/test/wbc')
++    assert handle
++    reader = ReferenceReader(dict(controller='/test/wbc', frame='world', left_tcp='left_tcp',
++                                  right_tcp='right_tcp', max_age_sec=.015), library=library)
++    def publish(**kwargs):
++        s = Sample()
++        s.control_time = 10
++        s.period = .005
++        s.policy_time = 9.99
++        s.future_time = 10.005
++        s.reference_valid = 1
++        s.arm_mask = 3
++        s.policy_generation = 5
++        s.frame, s.left_tcp, s.right_tcp = b'world', b'left_tcp', b'right_tcp'
++        for k in (6,13):
++            s.pose[k] = s.future_pose[k] = 1
++        for k,v in kwargs.items():
++            setattr(s,k,v)
++        assert lib.ocs2_ee_capture_publish(handle, ct.byref(s)) == 1
++    yield reader, publish, lib, handle
++    reader.close()
++    lib.ocs2_ee_capture_unregister(handle)
++
++
++def test_native_read_and_freshness_are_not_same_tick(channel):
++    reader, publish, _, _ = channel
++    publish()
++    exact = reader.read(10, 2000)
++    assert exact[PREFIX+'valid'] and exact[PREFIX+'same_tick']
++    recent = reader.read(10.005, 2001)
++    assert recent[PREFIX+'valid'] and not recent[PREFIX+'same_tick']
++    assert recent[PREFIX+'age_sec'] == pytest.approx(.005)
++    for time in (9, 11, float('nan')):
++        stale = reader.read(time, 2002)
++        assert not stale[PREFIX+'valid']
++        assert stale[PREFIX+'status'] == 'clock_mismatch_or_stale'
++
++
++@pytest.mark.parametrize('fields,status', [
++    ({'reference_valid':0}, 'no_cartesian_reference'),
++    ({'reference_valid':2}, 'reference_sampling_error'),
++    ({'frame':b'base_link'}, 'frame_mismatch'),
++    ({'arm_mask':1}, 'partial_arm_reference'),
++    ({'coupled':1}, 'coupled_reference'),
++])
++def test_invalid_reference_is_not_a_training_target(channel, fields, status):
++    reader, publish, _, _ = channel
++    publish(**fields)
++    frame = reader.read(10, 2000)
++    assert not frame[PREFIX+'valid'] and frame[PREFIX+'status'] == status
++
++
++def test_producer_teardown_invalidates_old_reader(channel):
++    reader, publish, lib, handle = channel
++    publish()
++    lib.ocs2_ee_capture_unregister(handle)
++    frame = reader.read(10, 2000)
++    assert frame[PREFIX+'status'] == 'producer_expired'
++    assert not frame[PREFIX+'valid']
++    assert np.isnan(frame[PREFIX+'pose']).all()
++
++
++def test_pack_keeps_full_reference_schema_without_using_it_as_action(channel, tmp_path):
++    from fasim.replicator.sdg.pack import pack_episode
++    reader, publish, _, _ = channel
++    (tmp_path/'frames').mkdir()
++    for i in range(3):
++        publish(reference_valid=int(i != 1))
++        frame = reader.read(10, i)
++        np.savez(tmp_path/'frames'/f'frame_{i:06d}.npz', **frame,
++                 sim_step=i*10, joint_pos=np.zeros((1,2)), joint_names=['left','right'])
++    (tmp_path/'session.json').write_text(json.dumps(dict(physics_dt=.005,every=10,
++                                          frames_saved=3, controller_reference=reader.metadata())))
++    out = pack_episode(tmp_path)
++    with np.load(out, allow_pickle=False) as packed:
++        assert packed[PREFIX+'pose'].shape == (3,2,7)
++        assert list(packed[PREFIX+'valid']) == [True,False,True]
++        assert 'left_cmd_pos' not in packed.files
++        assert not json.loads(str(packed['meta']))['controller_reference_used_as_action']
++        report = summarize_episode(packed)
++        assert report['valid'] == 2 and report['same_tick'] == 3
++        assert report['sequence_regressions'] == 0
++
++
++def test_old_episodes_need_no_bridge():
++    assert summarize_episode({'joint_pos': np.zeros((2,2))}) == {'present':False}
++
++
++def test_physics_cycle_observation_does_not_rewrite_clock(channel):
++    reader, publish, _, _ = channel
++    publish(control_time=10)
++    reader.begin_physics_step(10, 2000)
++    publish(control_time=10, period=0)
++    frame = reader.read(10.005, 2001)
++    assert frame[PREFIX+'cycle_observed']
++    assert not frame[PREFIX+'same_tick']
++    assert frame[PREFIX+'control_time'] == 10
++    assert frame[PREFIX+'period'] == 0
++    reader.begin_physics_step(10.005, 2001)
++    stale = reader.read(10.01, 2002)
++    assert not stale[PREFIX+'cycle_observed']
++    assert stale[PREFIX+'cycle_status'] == 'no_update_in_cycle'
++    reader.begin_physics_step(10.01, 2002)
++    publish()
++    skipped = reader.read(10.02, 2004)
++    assert skipped[PREFIX+'cycle_status'] == 'physics_step_mismatch'
++
++
++def test_age_boundary_and_partial_arm(channel):
++    reader, publish, _, _ = channel
++    publish(arm_mask=1)
++    frame = reader.read(10.015000000000001, 2003)
++    assert frame[PREFIX+'valid_arms'].tolist() == [True, False]
++    assert not frame[PREFIX+'valid']
++    assert reader.read(10.016, 2003)[PREFIX+'status'] == 'clock_mismatch_or_stale'
+--- /dev/null
++++ b/tools/sdg_timing_probe.py
+@@ -0,0 +1,96 @@
++"""Run via Isaac Script Editor: exec(open(PATH).read()); does not drive the robot.
++Captures five seconds of callback timing to /tmp/sdg_timing_probe_bracket.json.
++Optional globals: SDG_PROBE_ROBOT, SDG_PROBE_OUTPUT. Uses last SDG robot by default.
++"""
++import ctypes
++import json
++import sys
++import time
++from pathlib import Path
++
++import omni.kit.app
++import omni.physx
++import omni.timeline
++from isaacsim.core.simulation_manager import SimulationManager, SimulationEvent
++from fasim.replicator.sdg.config_io import load_robot_config
++# Reload only the observational reader; no controller or capture restart.
++import importlib
++import fasim.replicator.sdg.controller_reference as _reference
++importlib.reload(_reference)
++from fasim.replicator.sdg.controller_reference import ReferenceReader, Sample, PREFIX
++
++if globals().get('_sdg_timing_probe'):
++    _sdg_timing_probe.finish()
++
++class TimingProbe:
++    def __init__(self, robot, output):
++        self.output = Path(output)
++        self.reader = ReferenceReader(load_robot_config(robot).controller_reference)
++        self.rows = []
++        self.errors = []
++        self.callbacks = []
++        self.legacy = None
++        self.update = None
++        self.t0 = time.monotonic()
++        self.done = False
++        try:
++            for label, event, order in [
++                ('pre', SimulationEvent.PHYSICS_PRE_STEP, -1000),
++                ('post_early', SimulationEvent.PHYSICS_POST_STEP, -1000),
++                ('post_late', SimulationEvent.PHYSICS_POST_STEP, 1000),
++            ]:
++                def callback(dt, context, label=label):
++                    self.record(label, dt)
++                self.callbacks.append(SimulationManager.register_callback(callback, event=event, order=order))
++            self.legacy = omni.physx.get_physx_interface().subscribe_physics_step_events(
++                lambda dt: self.record('legacy', dt))
++            self.update = omni.kit.app.get_app().get_update_event_stream().create_subscription_to_pop(self.tick)
++        except Exception:
++            self.finish()
++            raise
++        print('[SDG timing] observing for 5 seconds; no robot commands')
++
++    def record(self, label, dt):
++        if self.done or len(self.rows) >= 16000:
++            return
++        try:
++            sim = float(SimulationManager.get_simulation_time())
++            step = int(SimulationManager.get_num_physics_steps())
++            if label == 'pre':
++                self.reader.begin_physics_step(sim, step)
++            cycle = self.reader.read(sim, step) if label == 'post_late' else {}
++            sample = Sample()
++            rc = self.reader.lib.ocs2_ee_capture_read(self.reader.handle, ctypes.byref(sample), ctypes.sizeof(sample))
++            self.rows.append(dict(phase=label, dt=float(dt),
++                sim=float(SimulationManager.get_simulation_time()),
++                step=int(SimulationManager.get_num_physics_steps()),
++                rc=rc, seq=sample.sequence, control=sample.control_time,
++                period=sample.period, wall=time.monotonic()-self.t0,
++                cycle_status=cycle.get(PREFIX+'cycle_status'),
++                updates_in_cycle=int(cycle.get(PREFIX+'updates_in_cycle', -1)),
++                read_us=float(cycle.get(PREFIX+'read_us', 0))))
++        except Exception as exc:
++            if len(self.errors)<10: self.errors.append(repr(exc))
++
++    def tick(self, event):
++        if time.monotonic()-self.t0 >= 5 or len(self.rows)>=16000:
++            self.finish()
++
++    def finish(self):
++        if self.done: return
++        self.done = True
++        for uid in self.callbacks:
++            SimulationManager.deregister_callback(uid)
++        if self.legacy: self.legacy.unsubscribe()
++        if self.update: self.update.unsubscribe()
++        self.reader.close()
++        self.output.write_text(json.dumps(dict(rows=self.rows, errors=self.errors), indent=2))
++        print(f'[SDG timing] wrote {len(self.rows)} observations to {self.output}')
++
++_robot = globals().get('SDG_PROBE_ROBOT')
++if not _robot:
++    _capture = sys.modules.get('live_capture')
++    _robot = getattr(_capture, '_S', {}).get('robot_key')
++if not _robot:
++    raise RuntimeError('Set SDG_PROBE_ROBOT to the configured robot key before running this probe')
++_sdg_timing_probe = TimingProbe(_robot, globals().get('SDG_PROBE_OUTPUT', '/tmp/sdg_timing_probe_bracket.json'))

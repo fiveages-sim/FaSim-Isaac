@@ -1,0 +1,212 @@
+diff --git a/include/ocs2_wbc_controller/WbcCtrlComponent.h b/include/ocs2_wbc_controller/WbcCtrlComponent.h
+index 3f0126f..94a1c2c 100644
+--- a/include/ocs2_wbc_controller/WbcCtrlComponent.h
++++ b/include/ocs2_wbc_controller/WbcCtrlComponent.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <ocs2_controller_common/telemetry/EeReferenceCapture.h>
++
+ #include <cstdint>
+ #include <deque>
+ #include <functional>
+@@ -334,9 +336,30 @@ public:
+ 
+         last_execute_time_ = node_->now();
+         cached_last_action_ = observation_.state;
++        ee_capture_frame_ = ref_ctx.base_frame;
++        ee_capture_left_tcp_ = minfo.eeFrame;
++        ee_capture_right_tcp_ = minfo.eeFrame1;
++    }
++
++    ~WbcCtrlComponent() {
++        ocs2_ee_capture_unregister(ee_capture_handle_);
++        stopVisualizationThread();
+     }
+ 
+-    ~WbcCtrlComponent() { stopVisualizationThread(); }
++    void activateEeCapture() {
++        deactivateEeCapture();
++        ee_capture_handle_ = ocs2_ee_capture_register(node_->get_fully_qualified_name());
++        if (!ee_capture_handle_) {
++            RCLCPP_WARN(node_->get_logger(), "EE reference capture registration unavailable (control unaffected)");
++        }
++    }
++    void deactivateEeCapture() {
++        ocs2_ee_capture_unregister(ee_capture_handle_);
++        ee_capture_handle_ = 0;
++        ee_capture_requested_ = false;
++    }
++    void beginEeCaptureCycle();
++    void endEeCaptureCycle(const rclcpp::Time& time, const rclcpp::Duration& period, uint32_t fsm);
+ 
+     void updateObservation(const rclcpp::Time& time);
+     void evaluatePolicy(const rclcpp::Time& time);
+@@ -399,6 +422,11 @@ public:
+     vector_t optimized_input_;
+ 
+ private:
++    void sampleEeCapture(double time, double future_time, size_t planned_mode);
++    uint64_t ee_capture_handle_{0};
++    bool ee_capture_requested_{false};
++    Ocs2EeReferenceSample ee_capture_sample_{};
++    std::string ee_capture_frame_, ee_capture_left_tcp_, ee_capture_right_tcp_;
+     void computeCouplingCapturePoses(const vector_t& q, vector_t& left_pose7, vector_t& right_pose7) const;
+     [[nodiscard]] vector_t computeFramePose(const vector_t& q, const std::string& frame) const;
+     bool handleHomeJointReferenceCommand(const std::string& cmd, size_t currentMode);
+diff --git a/src/Ocs2WbcController.cpp b/src/Ocs2WbcController.cpp
+index 63ee8d1..9e435e3 100644
+--- a/src/Ocs2WbcController.cpp
++++ b/src/Ocs2WbcController.cpp
+@@ -49,6 +49,7 @@ namespace ocs2::wbc {
+                                                                 const rclcpp::Duration &period) {
+         const std::string fsm = current_state_ ? current_state_->state_name_string : "none";
+         ctrl_comp_->beginRtCycle();
++        ctrl_comp_->beginEeCaptureCycle();
+         ctrl_comp_->applyRtLoopSchedulingOnce();
+         {
+             auto obs_scope = ctrl_comp_->rtScopeObs();
+@@ -112,6 +113,8 @@ namespace ocs2::wbc {
+         }
+         ctrl_comp_->endRtCycle(current_state_ ? current_state_->state_name_string : fsm);
+         ctrl_interfaces_.recordCommandMotion(period.seconds());
++        ctrl_comp_->endEeCaptureCycle(time, period,
++            static_cast<uint32_t>(current_state_ ? current_state_->state_name : FSMStateName::INVALID));
+         return controller_interface::return_type::OK;
+     }
+ 
+@@ -503,6 +506,7 @@ namespace ocs2::wbc {
+         next_state_name_ = current_state_->state_name;
+         mode_ = FSMMode::NORMAL;
+         publishCurrentFsmState();
++        ctrl_comp_->activateEeCapture();
+ 
+         return CallbackReturn::SUCCESS;
+     }
+@@ -510,6 +514,7 @@ namespace ocs2::wbc {
+     controller_interface::CallbackReturn Ocs2WbcController::on_deactivate(
+         const rclcpp_lifecycle::State & /*previous_state*/) {
+         if (ctrl_comp_) {
++            ctrl_comp_->deactivateEeCapture();
+             ctrl_comp_->stopVisualizationThread();
+         }
+         if (state_list_.movej) state_list_.movej->exit();
+@@ -519,17 +524,20 @@ namespace ocs2::wbc {
+ 
+     controller_interface::CallbackReturn Ocs2WbcController::on_cleanup(
+         const rclcpp_lifecycle::State & /*previous_state*/) {
++        if (ctrl_comp_) ctrl_comp_->deactivateEeCapture();
+         waist_phi_command_subscription_.reset();
+         return CallbackReturn::SUCCESS;
+     }
+ 
+     controller_interface::CallbackReturn
+     Ocs2WbcController::on_error(const rclcpp_lifecycle::State & /*previous_state*/) {
++        if (ctrl_comp_) ctrl_comp_->deactivateEeCapture();
+         return CallbackReturn::SUCCESS;
+     }
+ 
+     controller_interface::CallbackReturn Ocs2WbcController::on_shutdown(
+         const rclcpp_lifecycle::State & /*previous_state*/) {
++        if (ctrl_comp_) ctrl_comp_->deactivateEeCapture();
+         return CallbackReturn::SUCCESS;
+     }
+ 
+diff --git a/src/WbcCtrlComponent.cpp b/src/WbcCtrlComponent.cpp
+index 5cb9d34..b4dc200 100644
+--- a/src/WbcCtrlComponent.cpp
++++ b/src/WbcCtrlComponent.cpp
+@@ -5,6 +5,7 @@
+ #include <cctype>
+ #include <cmath>
+ #include <cstdint>
++#include <cstring>
+ #include <cstdlib>
+ #include <fstream>
+ #include <iostream>
+@@ -1264,6 +1265,14 @@ namespace ocs2::wbc {
+                                                             policy.stateTrajectory_);
+             future_input = LinearInterpolation::interpolate(future_time, policy.timeTrajectory_,
+                                                             policy.inputTrajectory_);
++            if (ee_capture_requested_) {
++                try {
++                    sampleEeCapture(time.seconds(), future_time, planned_mode);
++                } catch (...) {
++                    // Observational failures must not interrupt control or change commands.
++                    ee_capture_sample_.reference_valid = 2;
++                }
++            }
+             pending_viz_has_pred_ = true;
+             pending_viz_pred_time_ = future_time;
+             pending_viz_pred_state_ = future_state;
+@@ -1901,3 +1910,70 @@ namespace ocs2::wbc {
+         publishIdentityWorldTfOnce(time);
+     }
+ } // namespace ocs2::wbc
++
++namespace ocs2::wbc {
++void WbcCtrlComponent::beginEeCaptureCycle() {
++    ee_capture_requested_ = ocs2_ee_capture_requested(ee_capture_handle_) != 0;
++    if (ee_capture_requested_) ee_capture_sample_ = {};
++}
++
++void WbcCtrlComponent::endEeCaptureCycle(const rclcpp::Time& time,
++                                        const rclcpp::Duration& period, uint32_t fsm) {
++    if (!ee_capture_requested_) return;
++    auto& sample = ee_capture_sample_;
++    sample.control_time = time.seconds();
++    sample.period = period.seconds();
++    sample.fsm = fsm; // FSMStateName enum, not the published fsm_state wire mapping.
++    const auto copy = [](char* dst, const std::string& src) {
++        std::strncpy(dst, src.c_str(), 63);
++        dst[63] = 0;
++    };
++    copy(sample.frame, ee_capture_frame_);
++    copy(sample.left_tcp, ee_capture_left_tcp_);
++    copy(sample.right_tcp, ee_capture_right_tcp_);
++    ocs2_ee_capture_publish(ee_capture_handle_, &sample);
++}
++
++void WbcCtrlComponent::sampleEeCapture(double time, double future_time, size_t planned_mode) {
++    // MRT getCommand() travels with the active policy, unlike the newest target
++    // buffer on the MPC worker. Only access it on this controller update thread.
++    const auto& command = mpc_mrt_interface_->getCommand();
++    const auto& targets = command.mpcTargetTrajectories_;
++    const auto& times = targets.timeTrajectory;
++    const auto& states = targets.stateTrajectory;
++    if (times.empty() || times.size() != states.size()) return;
++    const auto sample_at = [&](double t, double* poses) {
++        int index = 0;
++        double alpha = 1.0;
++        if (states.size() > 1) std::tie(index, alpha) = LinearInterpolation::timeSegment(t, times);
++        const auto& a = states[index];
++        const auto& b = states[states.size() > 1 ? index + 1 : index];
++        if (a.size() < 14 || b.size() < 14) return false;
++        for (int side = 0; side < 2; ++side) {
++            const int off = side * 7;
++            Eigen::Quaterniond qa(a(off+6), a(off+3), a(off+4), a(off+5));
++            Eigen::Quaterniond qb(b(off+6), b(off+3), b(off+4), b(off+5));
++            if (!qa.coeffs().allFinite() || !qb.coeffs().allFinite() ||
++                qa.norm() < 1e-9 || qb.norm() < 1e-9) return false;
++            const auto q = qa.normalized().slerp(1.0-alpha, qb.normalized());
++            for (int j=0; j<3; ++j) {
++                poses[off+j] = alpha*a(off+j) + (1.0-alpha)*b(off+j);
++                if (!std::isfinite(poses[off+j])) return false;
++            }
++            for (int j=0; j<4; ++j) poses[off+3+j] = q.coeffs()(j);
++        }
++        return true;
++    };
++    auto& sample = ee_capture_sample_;
++    if (!sample_at(time, sample.pose) || !sample_at(future_time, sample.future_pose)) return;
++    sample.policy_generation = active_policy_generation_;
++    sample.policy_time = command.mpcInitObservation_.time;
++    sample.future_time = future_time;
++    sample.planned_mode = planned_mode;
++    const auto mode = wheel_humanoid::HumanoidMode::decode(planned_mode);
++    sample.arm_mask = (mode.leftArmActive ? 1u : 0u) | (mode.rightArmActive ? 2u : 0u);
++    sample.coupled = mode.bimanualMode == wheel_humanoid::BimanualMode::COUPLED;
++    // In coupled mode the right cached target is not an independent EE command.
++    sample.reference_valid = 1;
++}
++} // namespace ocs2::wbc
