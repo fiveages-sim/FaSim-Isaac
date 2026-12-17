@@ -43,12 +43,14 @@ SDG=./exts/fasim.replicator.sdg/scripts/sdg.sh
 
 ### 1. 克隆主仓库
 
+常规开发从 `main` 开始。部署 SDG 前先按[手册第 1 节](docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)分别确认 FaSim 和 lerobot_ros2 的版本。若 FaSim 主线还没有 `./init.sh --install-sdg`，请使用手册列出的配套分支。
+
 ```bash
-git clone -b feature/ros2-control-node git@github.com:fiveages-sim/FaSim-Isaac.git
+git clone -b "${FASIM_REF:-main}" git@github.com:fiveages-sim/FaSim-Isaac.git
 cd FaSim-Isaac
 ```
 
-此处使用 SDG 开发分支。复现特定交付版本时，以团队发布的提交为准，按手册第 1 节检出配套资产。
+复现 SDG 任务时，按手册第 1.2 节初始化父仓锁定的资产提交。下面的菜单 1、2 用于跟踪分支，可能改变已验证的资产版本。
 
 ### 2. 运行初始化脚本
 

@@ -74,10 +74,21 @@ Cursor 中调用 `.cursor/skills/fasim-sdg-onboarding/SKILL.md`；其他智能�
 
 准备 Git、Git LFS 和内部仓库访问权限。目录已存在时跳过 clone，先查 `git status --short --branch`。
 
+两个仓库独立发布。优先使用团队已验收的版本。若对应 `main` 尚未包含下表能力，只为该仓选择过渡分支。合入后可以单独改用该仓的 `main`，无需等另一个仓库一起切换。
+
+| 仓库 | 主线需要具备的能力 | 合入前的分支 |
+|---|---|---|
+| FaSim-Isaac | `init.sh --install-sdg`、`--check-sdg` 和 `sdg.sh motion --check` | `feature/ros2-control-node` |
+| lerobot_ros2 | `init.sh all-motion`、已有 uv 环境刷新 ROS 挂钩、`doctor` 检查编排接口导入 | `feature/uv` |
+
+以下示例适用于两个主线都还未验收的情况。已验收的仓库将对应变量改为 `main` 或已发布的标签。已有工作区不要自动切分支。
+
 ```bash
 cd ~
-git clone -b feature/ros2-control-node git@github.com:fiveages-sim/FaSim-Isaac.git
-git clone -b feature/uv git@github.com:fiveages-sim/lerobot_ros2.git
+FASIM_REF=feature/ros2-control-node
+LEROBOT_REF=feature/uv
+git clone -b "$FASIM_REF" git@github.com:fiveages-sim/FaSim-Isaac.git
+git clone -b "$LEROBOT_REF" git@github.com:fiveages-sim/lerobot_ros2.git
 git clone -b main git@github.com:fiveages-sim/open-deploy-ws.git ros2_ws
 git clone -b main git@github.com:fiveages-sim/fa-py-libraries.git
 ```
@@ -96,9 +107,11 @@ git -C environment/fa-project-usd status -sb
 git -C robots status -sb
 ```
 
-已有工作区先核对未提交改动。`git submodule status` 的 `+` 表示与父仓指针不一致，`-` 表示尚未初始化。`./init.sh` 菜单 1 会跟随分支更新，适用于开发者按需选择资产。不要在复现指定版本时混用两种流程。
+已有工作区先核对未提交改动。`git submodule status` 的 `+` 表示与父仓指针不一致，`-` 表示尚未初始化。`./init.sh` 菜单 1 会跟随分支更新，适用于开发者按需选择资产。
 
-本次开发分支为 FaSim `feature/ros2-control-node`、LeRobot `feature/uv`。发布后可使用包含相同功能的团队版本。若出现 `not our ref`，检查权限、上游是否含父仓指向的提交。交付时先发布嵌套资产，再发布子仓和父仓。新机器无法取到只在开发机上的提交。编排接口和 composer 由 lerobot_ros2 的初始化脚本管理。
+FaSim 合入主线不会自动合并资产仓库。资产停在父仓指定提交的 detached HEAD 属于正常情况，无需切换到资产的 `main`。`./init.sh --update` 可能让它离开该版本。
+
+若出现 `not our ref`，检查权限、上游是否含父仓指向的提交。交付时先发布嵌套资产，再发布子仓和父仓。新机器无法取到只在开发机上的提交。编排接口和 composer 由 lerobot_ros2 的初始化脚本管理。
 
 **通过标准**为所需仓库可访问、LFS 文件已下载、场景引用存在。记录实际 SHA 及工作区差异，便于与[回归环境](archive/SDG_REGRESSION_20261217.md)比较。
 
@@ -122,6 +135,8 @@ test -f isaac_jazzy_ws/install/setup.bash && echo 'underlay OK'
 安装器使用 Python 3.11+。它把 `fasim.steering.nodes`、`fasim.ros2.nodes` 和 `fasim.replicator.sdg` 链接到 `extsUser`，在现有 full、Newton、streaming 和 Newton streaming Kit 的 `[dependencies]` 中补齐依赖。首次改写保留同目录 `.bak.fasim` 备份。链接指向别的仓库、同名目录已存在或 Kit 结构错误时，先核对路径再处理。对同一版本重复执行会复用正确配置。
 
 菜单 6 等价于 `--install-sdg`。菜单 5 还调整启动环境隔离及脚本授权，按需要选择。插件安装不拉资产、不构建运控。升级或重装 Isaac 后重新执行。`--check-sdg` 只查静态配置。启动后仍要确认扩展加载、ROS bridge、仿真控制及 Replicator 可用。
+
+2026-12-17 回归机的 `ros2_ws` 父仓为 `4cc9b8f`，远端 `main` 当时为 `36db8ea`。两者锁定的 `arms_ros2_control`、`ocs2_ros2` 和 `robot-descriptions` 不同。新机需核对实际子模块 SHA、编译产物和消息来源，完成编排预检及对应机型的仿真回归后再标记通过。
 
 新运控工作空间初始化并源码编译（已有仓库不重复 init_repo）：
 
@@ -186,6 +201,8 @@ RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 3. 再打开项目的 env USDA，例如 W2 的 `env/W2/room.usda`。
 4. G1 按第 13 节让站立策略触发 Play，G1D 和 W2 直接 Play。等待内部控制器完成配置和激活，确认 active、clock/关节反馈正常；刚 Play 时短暂 unconfigured 不代表启动失败，应在有界等待后检查。
 5. 最后通过 SDG 检查基线并开始采集。
+
+`run.sh --usd` 会自动打开场景，`--autoplay` 还会触发 Play。使用上述流程时不要传这两个参数，以便在空场景先确认 PhysX，并让 G1 的站立策略控制 Play。
 
 `newton-physx` 只是 Kit 参数预设：关闭 CUDA graph 物理步进及异步/手动渲染节流，**不会调用求解器切换**。Newton app 默认可能自动激活 Newton；不能用预设名、资产含 Physx API、ROS 节点活跃或 SDG socket 就绪代替后端确认。当前 SDG 的刚体、tensor view、随机化及采集链路按 PhysX 验收，不能在 Newton 下直接沿用验收结论。
 
@@ -774,7 +791,7 @@ uv venv --python 3.11
 env -u PYTHONPATH uv sync --locked
 ```
 
-本机该仓库在 main，当前提交 `d6253cc`（G1优化），工作区干净，本地比跟踪远端领先 1 提交。**新电脑仅 clone 旧 main 不等于已获得全部修复**；交接时应确认远端已包含该提交。本次不修改或提交策略仓库。
+2026-12-17 回归机使用 `d6253cc`（G1 优化），当日远端 `main` 为 `8c05781`。新机先确认所用版本包含相应站立策略修复，再按本节验收。
 
 外部 runner 用 Python 3.11，通过 `127.0.0.1:18791` 与 Isaac 行为脚本连接；不 source ROS，不把外部 venv 装进 Isaac。
 

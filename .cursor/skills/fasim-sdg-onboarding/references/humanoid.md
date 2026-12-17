@@ -8,7 +8,7 @@
 
 ## 仓库与版本
 
-`robot-policy-deployment` 独立仓库 main；本轮核对为 `d6253cc`（G1优化），工作区干净但本地比跟踪远端领先 1 提交。新电脑须确认远端包含该提交，不能只 clone 旧 main 就声称复现。
+G1 还依赖独立的 `robot-policy-deployment`。按[手册第 13 节](../../../../docs/SDG_HANDBOOK.md)核对站立策略版本和启动顺序，记录实际 SHA 与回归版本的差异。
 
 外部 Python 3.11／uv／ONNX Runtime，TCP `127.0.0.1:18791`，不需要 ROS。Isaac 侧由行为脚本提供服务，不另起控制器 Python 进程。脚本模型路径以该仓库为根解析。
 

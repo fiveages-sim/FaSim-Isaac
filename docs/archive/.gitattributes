@@ -1,0 +1,6 @@
+# Preserve archived bytes. CSV records use CRLF, and a single space in a
+# unified diff represents an empty context line required by git apply.
+early-sdg/benchmark-matrix.csv -text whitespace=cr-at-eol
+ee_reference_20261203/common.patch -text whitespace=-blank-at-eol
+ee_reference_20261203/sdg-experiment.patch -text whitespace=-blank-at-eol
+ee_reference_20261203/wbc.patch -text whitespace=-blank-at-eol
