@@ -83,6 +83,8 @@ usage() {
               --drive joints|ee  --joint-src cmd|actual  --wait
   preview     层2 离线预览（弹窗口）
   live-status / live-stop / live-pause / live-resume
+  observe-start / observe-status / observe-stop
+              发布/检查/停止按SDG配置生成的推理RGB与完整关节观测（无控制命令）
 
 配置与离线渲染（需要 Isaac python）:
   list        列出可用的机器人/任务
@@ -161,7 +163,7 @@ case "$CMD" in
         export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
         exec "$PY" "${SCRIPT_DIR}/sdg_menu.py" "$@"
         ;;
-    capture|status|stop|doctor|info|pack|trim|live|live-status|live-stop|live-pause|live-resume|list|export|export-check|derive-lerobot|raw-clean|bench|randomize|randomize-check|motion|auto)
+    capture|status|stop|doctor|info|pack|trim|live|live-status|live-stop|live-pause|live-resume|observe-start|observe-status|observe-stop|list|export|export-check|derive-lerobot|raw-clean|bench|randomize|randomize-check|motion|auto)
         PY="$(pick_python)" || die "找不到带 PyYAML 的 python3（设 SDG_PYTHON）"
         export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
         exec "$PY" "${SCRIPT_DIR}/cli.py" "$CMD" "$@"

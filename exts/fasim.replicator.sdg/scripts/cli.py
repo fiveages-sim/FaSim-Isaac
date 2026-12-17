@@ -2365,6 +2365,15 @@ def cmd_live(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_observe(args: argparse.Namespace) -> int:
+    req = {'cmd': args.observe_command}
+    if args.observe_command == 'observe_start':
+        req.update(robot_key=args.robot, task_key=args.task, namespace=args.namespace, hz=args.hz)
+    response = _request(req, timeout=30)
+    print(json.dumps(response, ensure_ascii=False, indent=2))
+    return 0 if response.get('ok') else 1
+
+
 def cmd_live_status(args: argparse.Namespace) -> int:
     resp = _request({"cmd": "live_status"}, timeout=10)
     if not resp.get("ok"):
@@ -2757,6 +2766,16 @@ def build_parser():
     sub.add_parser("live-stop", help="停止回放").set_defaults(func=cmd_live_stop)
     sub.add_parser("live-pause", help="暂停回放").set_defaults(func=cmd_live_pause)
     sub.add_parser("live-resume", help="继续回放").set_defaults(func=cmd_live_resume)
+
+    ob = sub.add_parser('observe-start', help='按SDG相机和完整DOF配置发布推理观测（不发送控制）')
+    ob.add_argument('--robot', required=True)
+    ob.add_argument('--task', required=True)
+    ob.add_argument('--namespace', default='/sdg/inference')
+    ob.add_argument('--hz', type=float, default=20.)
+    ob.set_defaults(func=cmd_observe, observe_command='observe_start')
+    for command in ['status', 'stop']:
+        sub.add_parser('observe-'+command, help='推理观测桥 '+command).set_defaults(
+            func=cmd_observe, observe_command='observe_'+command)
 
 
     fkp = sub.add_parser(

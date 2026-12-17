@@ -8,9 +8,11 @@
        编排:   目标 → 运控 → 实测 = 目标 − 7~9mm      ✅
        EE回放: 实测 → 运控 → 实测 − 7~9mm            ❌ 稳定偏下
 
-   指令位姿只存在于运控 MPC 内部；Isaac 侧只有关节指令角
-   ``joint_pos_cmd``（``get_dof_position_targets``，实测与 actual 无时间
-   滞后、连续可导，可信）。所以用 FK 把关节指令角换算成末端指令位姿。
+   Isaac 的 ``joint_pos_cmd`` 来自 ``get_dof_position_targets``，本模块
+   用 FK 得到下游关节驱动目标对应的末端位姿。它不等于上游 EE 参考，
+   同步采样也不代表驱动目标与实际运动没有动态滞后。将此 FK 结果重新
+   送入上游 MPC，可能再叠加一层动态响应；W2 分层对照见仓库
+   docs/W2_CONTROL_LAYER_AUDIT_20261209.md。上述稳态示例不是通用误差常数。
 
 2. **末端真值的离线交叉验证**
    采集侧的真值已经用「父刚体 + 固定偏移」直读 PhysX（见 ``live_capture``），

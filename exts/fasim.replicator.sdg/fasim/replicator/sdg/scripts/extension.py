@@ -134,6 +134,22 @@ def _dispatch(req: dict) -> dict:
         return {"ok": False, "error": f"加载采集模块失败: {exc}"}
 
     try:
+        if verb.startswith('observe_'):
+            from fasim.replicator.sdg import inference_observation as obs
+            if verb == 'observe_status':
+                return {'ok': True, **obs.status()}
+            if verb == 'observe_stop':
+                return obs.stop()
+            if verb == 'observe_start':
+                from fasim.replicator.sdg import live_replay
+                if lc._S.get('armed') or live_replay.status().get('playing'):
+                    raise RuntimeError('Stop capture/replay before starting inference observations')
+                return obs.start(str(req['robot_key']), str(req['task_key']),
+                                 str(req.get('namespace', '/sdg/inference')), float(req.get('hz', 20)))
+        if verb in ('start', 'live', 'play', 'randomize'):
+            from fasim.replicator.sdg import inference_observation as obs
+            if obs.status()['active']:
+                raise RuntimeError('Stop inference observations before capture/replay/layout changes')
         if verb == "start":
             # 允许 CLI 传 out_dir；没传就用默认 <data>/<robot>/<task>/<时间戳>
             if "out" in req and "out_dir" not in req:
@@ -529,6 +545,11 @@ class PublicExtension(omni.ext.IExt):
 
     def on_shutdown(self) -> None:
         global _UPDATE_SUB, _CAPTURE
+        try:
+            from fasim.replicator.sdg import inference_observation
+            inference_observation.stop()
+        except Exception:
+            pass
         try:
             if _CAPTURE is not None and _CAPTURE._S.get("armed"):
                 _CAPTURE.stop_capture()
