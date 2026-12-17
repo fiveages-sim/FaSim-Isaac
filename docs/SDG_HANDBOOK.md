@@ -1,6 +1,6 @@
 # SDG 数据平台部署与交接手册
 
-**维护基线 2026-12-17** · [文档目录](README.md) · [接入 Skill](../.agents/skills/fasim-sdg-onboarding/SKILL.md) · [最近一次在线回归](archive/SDG_REGRESSION_20261217.md)
+**维护基线 2026-12-17** · [文档目录](README.md) · [接入 Skill](../.agents/skills/fasim-sdg-onboarding/SKILL.md) · [合入主线前的回归记录](archive/SDG_REGRESSION_20261217.md)
 
 首次部署按第 1、2 节准备资产、Isaac 和编排环境。已有环境先做第 0 节盘点。只验证现成任务时，跳过新机型配置，依次做第 5、8、9 节。双足 G1 在第一次 Play 前先读第 13 节。
 
@@ -72,48 +72,54 @@ Cursor 中调用 `.agents/skills/fasim-sdg-onboarding/SKILL.md`；其他智能�
 
 ### 1.1 新电脑拉取
 
-准备 Git、Git LFS 和内部仓库访问权限。目录已存在时跳过 clone，先查 `git status --short --branch`。
-
-两个仓库独立发布。优先使用团队已验收的版本。若对应 `main` 尚未包含下表能力，只为该仓选择过渡分支。合入后可以单独改用该仓的 `main`，无需等另一个仓库一起切换。
-
-| 仓库 | 主线需要具备的能力 | 合入前的分支 |
-|---|---|---|
-| FaSim-Isaac | `init.sh --install-sdg`、`--check-sdg` 和 `sdg.sh motion --check` | `feature/ros2-control-node` |
-| lerobot_ros2 | `init.sh all-motion`、已有 uv 环境刷新 ROS 挂钩、`doctor` 检查编排接口导入 | `feature/uv` |
-
-以下示例适用于两个主线都还未验收的情况。已验收的仓库将对应变量改为 `main` 或已发布的标签。已有工作区不要自动切分支。
+**FaSim-Isaac 和 lerobot_ros2 两个父仓均使用 `main`。资产按 FaSim 提交中记录的子模块版本检出。** 准备 Git、Git LFS、SSH 密钥和所需私有仓库的读取权限。以下命令用于空目录，已有工作区先按第 0 节检查本地改动。
 
 ```bash
 cd ~
-FASIM_REF=feature/ros2-control-node
-LEROBOT_REF=feature/uv
-git clone -b "$FASIM_REF" git@github.com:fiveages-sim/FaSim-Isaac.git
-git clone -b "$LEROBOT_REF" git@github.com:fiveages-sim/lerobot_ros2.git
-git clone -b main git@github.com:fiveages-sim/open-deploy-ws.git ros2_ws
-git clone -b main git@github.com:fiveages-sim/fa-py-libraries.git
+git lfs install
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/FaSim-Isaac.git
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
 ```
 
-### 1.2 复现已发布版本
+运控和公共库是独立仓库。新机缺少时，在同一层目录准备它们。G1 另按第 13 节准备站立策略。
 
-首次在干净的 FaSim 克隆中按父仓记录的提交初始化。G1/G1D 需要项目、通用环境和机器人资产。W2 还需要 Gen2。私有项目与嵌套仓库需有读取权限。
+```bash
+cd ~
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/open-deploy-ws.git ros2_ws
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/fa-py-libraries.git
+```
+
+### 1.2 按父仓锁定的提交初始化资产
+
+在新克隆中执行下列命令。第一组是三个参考任务的公共资产，第二组仅 W2 需要。`--checkout` 检出上一级仓库记录的提交。即使 Gen2 的 `.gitmodules` 声明了 `branch = main`，也使用 `robots` 锁定的版本。
 
 ```bash
 cd ~/FaSim-Isaac
-git submodule update --init -- robots environment/fiveages_env environment/fa-project-usd
-# W2 另执行
-git -C robots submodule update --init -- humanoid/FiveAges/Gen2
-git submodule status --recursive
-git -C environment/fa-project-usd status -sb
-git -C robots status -sb
+git submodule update --init --checkout -- robots environment/fiveages_env environment/fa-project-usd
+git submodule status -- robots environment/fiveages_env environment/fa-project-usd
 ```
 
-已有工作区先核对未提交改动。`git submodule status` 的 `+` 表示与父仓指针不一致，`-` 表示尚未初始化。`./init.sh` 菜单 1 会跟随分支更新，适用于开发者按需选择资产。
+```bash
+# W2 追加
+cd ~/FaSim-Isaac
+git -C robots submodule update --init --checkout -- humanoid/FiveAges/Gen2
+git -C robots submodule status -- humanoid/FiveAges/Gen2
+```
 
-FaSim 合入主线不会自动合并资产仓库。资产停在父仓指定提交的 detached HEAD 属于正常情况，无需切换到资产的 `main`。`./init.sh --update` 可能让它离开该版本。
+2026-12-17 合入主线时，FaSim 为 `5cdb2a2`，lerobot_ros2 为 `865a113`。下表用于复核这次交付。后续主线若更新指针，以实际部署的父仓提交为准。
 
-若出现 `not our ref`，检查权限、上游是否含父仓指向的提交。交付时先发布嵌套资产，再发布子仓和父仓。新机器无法取到只在开发机上的提交。编排接口和 composer 由 lerobot_ros2 的初始化脚本管理。
+| 资产路径 | 本次提交 | 上一级仓库 |
+|---|---|---|
+| `robots` | `389935a` | FaSim-Isaac |
+| `environment/fiveages_env` | `8f2291a` | FaSim-Isaac |
+| `environment/fa-project-usd` | `0fde8fa` | FaSim-Isaac |
+| `robots/humanoid/FiveAges/Gen2` | `bad48ce` | robots |
 
-**通过标准**为所需仓库可访问、LFS 文件已下载、场景引用存在。记录实际 SHA 及工作区差异，便于与[回归环境](archive/SDG_REGRESSION_20261217.md)比较。
+`git submodule status` 输出的首字符应为空格。`+` 表示提交不一致，`-` 表示未初始化，`U` 表示冲突。只核对所需资产，其他私有模块可保持未初始化。子模块处于 detached HEAD 属正常情况。对已有工作区，另外用 `git status -sb` 检查父仓和相关子模块内的未提交改动，再决定是否更新。
+
+**复现时跳过 FaSim 的 `./init.sh` 菜单 1、2 及 `--update`，不用 `git submodule update --remote`。** 这些操作可能跟踪分支最新提交。插件安装直接用第 2.1 节的 `--install-sdg`。lerobot_ros2 的编排子模块由第 2.3 节的 `all-motion` 初始化。
+
+若报 `not our ref`，核对仓库权限和远端是否提供所需提交，不要改检出资产主线。若启用了跳过 LFS 下载，在涉及的子模块目录执行 `git lfs pull`。验收时记录 SHA、检查资产内容及场景引用，确认项目 `env/<型号>/room.usda` 和 `motion/<型号>/robot.yaml` 均存在。
 
 ## 2. 初始环境配置
 
@@ -225,6 +231,7 @@ assert SimulationManager.get_active_physics_engine() == "physx"
 cd ~/lerobot_ros2
 bash init.sh set-backend uv
 bash init.sh all-motion
+git submodule status -- submodules/ros2_robot_interface submodules/robot_action_composer
 bash init.sh ros2-workspace
 # 按提示填写当前运控 workspace，例如 ~/ros2_ws。
 source .venv/bin/activate
@@ -233,6 +240,8 @@ command -v python motion-generation
 python -c 'import numpy,rclpy,ros2_robot_interface,robot_action_composer; print(numpy.__version__)'
 motion-generation --help
 ```
+
+`all-motion` 按 lerobot_ros2 的提交初始化接口和编排子模块。本次分别为 `a58d27a`、`b4d9481`。部署时跳过 `update-submodules`，该命令会跟踪子模块主线。`ros2-workspace` 询问是否同时给两个后端写入挂钩时，使用默认的 `N` 即可。
 
 已有 uv 环境执行 `./init.sh env` 刷新已配置的工作空间，重新激活后用 `./init.sh doctor` 检查 `WbcCurrentState` 来源。检查 `.fa-env.local.toml` 是否覆盖了 `.fa-env.toml` 的 workspace；本机曾出现 local 指向 `fa_w2_ws` 而本任务使用 `ros2_ws`，所以仅检查默认配置不够。
 
@@ -605,10 +614,10 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
 ```bash
 cd ~/lerobot_ros2
 ./init.sh setup-train-env
-./init.sh setup-infer-env
+./init.sh setup-infer-env  # 仅在线推理需要
 ```
 
-第一条创建独立环境并安装 Torch 2.7.1/cu128、LeRobot 0.5.1；第二条给该环境补齐本地 ROS interface、composer 配置读取和机器人／相机插件。第二条是本版新增入口，旧分支先更新父仓代码。
+第一条创建独立环境并安装 Torch 2.7.1/cu128、LeRobot 0.5.1；第二条给该环境补齐本地 ROS interface、composer 配置读取和机器人／相机插件。只做 SDG 导出或离线训练时执行第一条即可。
 
 composer 的包声明仍约束 NumPy 1.x；推理只复用其配置模块，本入口用 `--no-deps` 安装本地接口包，避免把训练环境降回 NumPy 1.x，也避免从 PyPI 安装 ROS 消息包。这是现阶段兼容方案，不能把整个 composer 的 NumPy 2 支持视为已完成。
 

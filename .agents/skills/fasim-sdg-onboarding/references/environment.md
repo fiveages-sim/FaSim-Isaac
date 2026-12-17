@@ -1,6 +1,10 @@
 # 环境盘点与补齐
 
-已有仓库先核对实际检出版本和本机配置。新电脑按[手册第 1、2 节](../../../../docs/SDG_HANDBOOK.md)准备配套仓库，资产按已发布的父仓指针初始化。G1/G1D 需要 Unitree 描述，W2 还需 Gen2、M6_CCS 和夹爪描述。部署 G1 时额外核对站立策略仓库。分别核对 FaSim 与 lerobot_ros2 的发布状态和手册第 1.1 节列出的能力。仅在相应主线缺少能力时选用过渡分支。父仓进入 main 后仍按 gitlink 复现资产，勿将 detached HEAD 当作错误或用分支更新覆盖它。
+新机按[手册第 1、2 节](../../../../docs/SDG_HANDBOOK.md)从两个父仓的 `main` 部署。已有环境先核对实际检出版本和本机配置。
+
+- 在 FaSim 根目录对 `robots`、`environment/fiveages_env`、`environment/fa-project-usd` 使用 `git submodule update --init --checkout -- <路径>`。W2 再执行 `git -C robots submodule update --init --checkout -- humanoid/FiveAges/Gen2`。首次安装所需资产的命令和本次提交对照表见手册第 1.2 节。
+- 按上一级仓库记录的提交检查所需子模块。`git submodule status` 的 `+` 表示版本不匹配，`-` 表示未初始化，`U` 表示冲突。detached HEAD 属正常情况。不要为消除 detached HEAD 切到资产主线，或运行 `--remote` 和按分支更新的菜单。
+- G1/G1D 需要 Unitree 描述，W2 还需 M6_CCS 和夹爪描述。G1 另核对站立策略。运控描述仓库与 FaSim 的 USD 资产仓库分别检查。
 
 ## 1. 判断是否真的缺环境
 
@@ -52,7 +56,7 @@ RUN_ROS2_WS="${HOME}/ros2_ws"
 RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 ```
 
-这是参考采集启动组合，但 `newton-physx` 预设不会切换求解器。**启动完成 → 在 Isaac 内切到 PhysX 并读回确认 → 打开任务 USDA → Play/内部运控就绪 → SDG 采集**；每次重启同样执行。当前 SDG 按 PhysX 的刚体/tensor 功能验收。可在 Isaac 内调用 `SimulationManager.switch_physics_engine("physx")`，再检查 `get_active_physics_engine()=="physx"`；不得在普通系统 Python 中调用。Kit 名称、资产 `Physics` 变体和实际求解器需一起检查，不要仅凭 `newton` 字样强制改资产变体。由 FaSim `run.sh` 依次 source underlay/运控 workspace；不要绕过其 ROS 动态库处理直接照搬系统终端环境。
+这是参考采集启动组合，但 `newton-physx` 预设不会切换求解器。**启动完成 → 在 Isaac 内切到 PhysX 并读回确认 → 打开任务 USDA → Play/内部运控就绪 → SDG 采集**；每次重启同样执行。此流程跳过 `--usd` 和 `--autoplay`，双足 G1 由站立策略触发 Play。当前 SDG 按 PhysX 的刚体/tensor 功能验收。可在 Isaac 内调用 `SimulationManager.switch_physics_engine("physx")`，再检查 `get_active_physics_engine()=="physx"`；不得在普通系统 Python 中调用。Kit 名称、资产 `Physics` 变体和实际求解器需一起检查，不要仅凭 `newton` 字样强制改资产变体。由 FaSim `run.sh` 依次 source underlay/运控 workspace；不要绕过其 ROS 动态库处理直接照搬系统终端环境。
 
 批量重启若未生成PhysX就绪证据，先区分启动/场景初始化、引擎切换与socket服务各阶段。2026-12-07 W2第27轮后的重启在任务USDA加载前报`Cannot create a PhysicsScene without a USD stage`并持续重复Newton初始化警告；监督脚本的统一socket超时并不证明socket本身有错。用户要求异常即停时，保留已采RAW和批次/随机化续采编号，停止后续轮次，不通过延长超时或自动重试掩盖未定位的异常；收尾恢复临时启动配置。具体记录见仓库`docs/archive/w2/collection/W2_SDG_APPEND30_20261207.md`。
 
@@ -60,7 +64,7 @@ RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 
 ### lerobot_ros2
 
-只补动作编排不需要训练、HUG 或灵巧手依赖：
+新机在 lerobot_ros2 根目录运行。`all-motion` 按父仓记录的提交初始化接口与编排子模块。复现时跳过 `update-submodules`，无需训练、HUG 或灵巧手依赖。
 
 ```bash
 bash init.sh set-backend uv

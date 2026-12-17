@@ -14,6 +14,8 @@
 
 ## 快速开始
 
+新机从 `main` 获取 FaSim-Isaac 和 lerobot_ros2，按[手册第 1 节](../../docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)初始化父仓指定的资产提交。W2 另需 robots 内的 Gen2。复现任务时跳过 FaSim 菜单 1、2。
+
 在 FaSim 根目录运行 `./init.sh --install-sdg`、`./init.sh --check-sdg`。使用 `./run.sh` 的 `newton-physx` 预设，先切换到 PhysX 再加载项目场景。G1 等站立策略触发 Play，G1D、W2 直接 Play。另开终端进入扩展目录。
 
 ```bash
@@ -52,19 +54,17 @@ cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
 
 或者跑 `./scripts/sdg.sh doctor`，`Isaac 进程` 与 `指令 socket` 都正常即可。
 
-### 2. 终端侧（无需 source 环境）
+### 2. 终端侧解释器
 
-`sdg.sh` 通过 Unix socket 与 Isaac 内的扩展通信，**不需要 source ROS 或 conda**：
+采集、状态和停止命令通过 Unix socket 与 Isaac 扩展通信，CLI 解释器需要 NumPy 和 PyYAML。项目编排还需要 lerobot_ros2 的 `.venv` 及对应 ROS 工作空间。导出使用独立的 `.venv-train`。
 
-- 采集/状态/停止：只需 python3 + PyYAML
-- `pack` / `diag` / `shots` / `bench` / `export`：python3 + numpy（`export` 还要 lerobot）
-- `fk` / `fk-diag`：pinocchio（本项目自带纯 numpy FK，装 pinocchio 只为对拍）
+内置 FK 使用 NumPy。只有 `fk --self-test` 交叉验证才需要 Pinocchio。
 
 `sdg.sh` 会自动挑合适的解释器；也可显式指定：
 
 ```bash
 export SDG_PYTHON=/path/to/python3        # 主 CLI
-export SDG_FK_PYTHON=/path/to/python      # fk / diag（需要 numpy+pinocchio+yaml）
+export SDG_FK_PYTHON=/path/to/python      # FK 工具使用 NumPy 和 PyYAML
 export LE_ROBOT_PYTHON=/path/to/python    # export（需要 lerobot）
 ```
 
