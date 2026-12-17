@@ -223,3 +223,36 @@ def test_resolve_ee_launch_types_from_usd_joints(ctrl_launch_mod, variants, type
         mock.patch.object(ctrl_launch_mod, "_usd_ee_joint_sides", return_value=ee_sides),
     ):
         assert ctrl_launch_mod._resolve_ee_launch_types(prim_path, type_input, True) == expected
+
+
+@pytest.mark.parametrize("second_root", [False, True])
+def test_nested_articulation_ee_scope(ctrl_launch_mod, second_root):
+    """Pelvis and arms are sibling subtrees. Never claim another robot's DOFs."""
+    pytest.importorskip("pxr.Usd")
+    from pxr import Usd, UsdPhysics
+
+    stage = Usd.Stage.CreateInMemory()
+    robot = stage.DefinePrim("/World/robot", "Xform")
+    for side in ("Left", "Right"):
+        variants = robot.GetVariantSets().AddVariantSet("EE_" + side)
+        variants.AddVariant("hand")
+        variants.SetVariantSelection("hand")
+
+    lower = "/World/robot/lower"
+    target = lower + "/pelvis"
+    UsdPhysics.ArticulationRootAPI.Apply(stage.DefinePrim(target, "Xform"))
+    UsdPhysics.RevoluteJoint.Define(stage, lower + "/hip_joint")
+    if second_root:
+        UsdPhysics.ArticulationRootAPI.Apply(stage.DefinePrim("/World/robot/arms", "Xform"))
+    for side in ("left", "right"):
+        UsdPhysics.PrismaticJoint.Define(stage, f"/World/robot/arms/{side}_gripper_joint")
+
+    scope = ctrl_launch_mod._synth_joint_scope_path(stage, target)
+    assert scope == lower
+    ee_scope = ctrl_launch_mod._ee_joint_scope_path(stage, target, scope)
+    assert ee_scope == (lower if second_root else "/World/robot")
+    sides = {
+        ctrl_launch_mod._classify_ee_joint_side(str(p.GetPath()), p.GetName(), ee_scope)
+        for p in ctrl_launch_mod._iter_usd_ee_joint_prims(stage, ee_scope)
+    }
+    assert sides == (set() if second_root else {"left", "right"})

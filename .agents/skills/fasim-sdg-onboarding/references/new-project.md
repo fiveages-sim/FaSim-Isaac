@@ -81,7 +81,9 @@ PY
 
 A：按 [integration.md](integration.md) 验收资产/运控。B：在恢复初态的场景里，先 HOME/夹爪/小移动，接着单步抓取，再跑完整任务。仿真有其他目标发送器时先停止竞争源；双足按专章由 runner 启动。保留首条异常和状态，不以调大超时/放宽精度绕过错误。
 
-使用 grasp 子 frame 或 ee_tip 前，按[手册第 3 节](../../../../docs/SDG_HANDBOOK.md)检查 `ros2 service info /get_prim_attribute`，确认只有一个服务端并试读实际属性。`fasim.ros2.nodes` 0.1.3 默认提供进程级 Prim 服务，旧 W2 项目可能已带 `ROS2ServicePrim`。先核对两者，避免重复添加图节点。
+使用 grasp 子 frame 或 ee_tip 前，按[手册第 3 节](../../../../docs/SDG_HANDBOOK.md)逐项确认四个 Prim 服务只有一个提供者，并试读实际属性。`fasim.ros2.nodes` 0.1.3 默认提供进程级服务。新场景复用它，旧场景先核对 payload 和项目层。W2 已移除额外节点，Sinopec 单机 G1/G1D 在项目层断开继承节点的 `inputs:execIn`。G1D 仅设 `active = false` 曾在 Play 后仍暴露重复服务，须用实际 ROS 图验收。
+
+关节根和末端关节可能分属不同子树。若主动夹爪被识别为空，按[手册第 13.2 节](../../../../docs/SDG_HANDBOOK.md#132-资产与控制权)核对变体宿主、末端扫描范围、生成的硬件接口和关节反馈。扫描不得跨越其他机器人，保持 articulation 根与控制器的目标路径一致。
 
 WBC current_state/fsm_state 为 transient-local 保留消息，状态检查需匹配 QoS；节点存在不证明底盘已锁，读取 BASE_LOCKED 枚举并由 YAML 确认模式命令。
 

@@ -121,6 +121,34 @@ def _classify_ee_joint_side(joint_path: str, joint_name: str, scope_path: str) -
     return "single"
 
 
+def _ee_joint_scope_path(stage, prim_path: str, joint_scope: str) -> str:
+    """Find the EE variant owner without changing the articulation or URDF scope.
+
+    A nested pelvis can put the lower-body joints in the synth scope while the
+    arms are siblings of that scope. Only widen to a side-variant owner whose
+    sole articulation is this target, never to a shared multi-robot container.
+    """
+    from pxr import Usd, UsdPhysics
+
+    for path in _variant_search_roots(prim_path):
+        owner = stage.GetPrimAtPath(path)
+        if not owner:
+            break
+        variants = owner.GetVariantSets()
+        if variants.HasVariantSet("EE_Left") or variants.HasVariantSet("EE_Right"):
+            if not joint_scope.startswith(path + "/"):
+                break
+            roots = [
+                str(p.GetPath()) for p in Usd.PrimRange(owner)
+                if p.HasAPI(UsdPhysics.ArticulationRootAPI)
+                or "NewtonArticulationRootAPI" in p.GetAppliedSchemas()
+            ]
+            if roots == [prim_path]:
+                return path
+            break
+    return joint_scope
+
+
 def _usd_ee_joint_sides(prim_path: str) -> set[str] | None:
     """Return EE joint sides present in USD under ``prim_path``, or None if stage unavailable."""
     try:
@@ -130,6 +158,7 @@ def _usd_ee_joint_sides(prim_path: str) -> set[str] | None:
         if stage is None:
             return None
         scope = _synth_joint_scope_path(stage, prim_path)
+        scope = _ee_joint_scope_path(stage, prim_path, scope)
         return {
             _classify_ee_joint_side(str(prim.GetPath()), prim.GetName(), scope)
             for prim in _iter_usd_ee_joint_prims(stage, scope)
@@ -2031,7 +2060,8 @@ def _install_controller_manager(
     except Exception:
         pass
 
-    usd_ee_names = [p.GetName() for p in _iter_usd_ee_joint_prims(stage, joint_scope)]
+    ee_scope = _ee_joint_scope_path(stage, prim_path, joint_scope)
+    usd_ee_names = [p.GetName() for p in _iter_usd_ee_joint_prims(stage, ee_scope)]
     hw_ee = [n for n in hw_joints if _is_ee_joint_name(n)]
     # Align with robot_common_launch: enable_gripper means "detect and
     # spawn hand/gripper controllers". Only fall back to arm-only when
@@ -2039,7 +2069,7 @@ def _install_controller_manager(
     if enable_gripper and not hw_ee and not usd_ee_names:
         carb.log_warn(
             "ROS2ControlLaunch: enableGripper/EE requested but no USD EE joints "
-            f"under {joint_scope!r}; skipping hand/gripper controllers "
+            f"under {ee_scope!r}; skipping hand/gripper controllers "
             f"(hw={sorted(hw_joints)})"
         )
         if (

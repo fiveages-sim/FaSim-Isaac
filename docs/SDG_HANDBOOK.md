@@ -281,17 +281,24 @@ G1D articulation 根为 `/World/G1D`。以下三处必须一致：资产 `ROS2Co
 
 保留 TF、物体状态和 prim 属性服务。`/get_entity_state` 查询物体实时状态，`/get_prim_attribute` 读取 USD 属性，例如局部抓取偏移。
 
-`fasim.ros2.nodes` 0.1.3 默认通过进程级节点 `/fasim_prim_service` 提供 `/get_prims`、`/get_prim_attributes`、`/get_prim_attribute` 和 `/set_prim_attribute`。新场景优先复用这组服务。旧场景（例如 W2 包裹接力）可能在图中已有 `ROS2ServicePrim`。Play 后在相同 ROS 域和 RMW 下核对服务端数量。
+`fasim.ros2.nodes` 0.1.3 默认通过进程级节点 `/fasim_prim_service` 提供 `/get_prims`、`/get_prim_attributes`、`/get_prim_attribute` 和 `/set_prim_attribute`。新场景直接复用这组服务。Play 后在与 Isaac 相同的 ROS 域和 RMW 下核对服务端数量。
 
 ```bash
-ros2 service info /get_prim_attribute
+for service in get_prims get_prim_attributes get_prim_attribute set_prim_attribute; do
+    ros2 service info "/$service"
+done
+ros2 node info /fasim_prim_service
 ros2 service call /get_prim_attribute isaac_ros2_messages/srv/GetPrimAttribute \
   "{path: '/World/room/scene/parcel', attribute: 'xformOp:translate'}"
 ```
 
-上例使用 W2 包裹接力场景，其他项目替换成存在的 prim 和属性。期望 `Services count` 为 1，查询返回 `success: true`。若数量为 0，先检查扩展启动日志、`isaac_ros2_messages` 和 ROS 环境。若确认扩展和旧图重复提供服务，可在启动旧场景时用 `FASIM_ENABLE_PRIM_SERVICE=0 ./run.sh` 仅对本次进程关闭扩展的四个服务，再核对任务所需服务。不要将这个兼容选项设为全局默认。
+上例使用 W2 包裹接力场景。试管项目可将查询路径改成 `/World/G1` 或 `/World/G1D`。期望每项 `Services count` 为 1，服务来自 `/fasim_prim_service`，属性查询返回 `success: true`。若数量为 0，检查扩展版本、启动日志、`isaac_ros2_messages`、ROS 环境和 `FASIM_ENABLE_PRIM_SERVICE`，不要直接添加第二套服务。
 
-**通过标准**：引用完整，关节／相机／变体可核验，内部控制节点指向正确机器人。
+若出现多个服务端，先排除同一 ROS 域里的其他仿真实例，再检查合成后的 `Graph/ROS_Control`。W2 包裹接力已移除项目自己添加的 `ROS2ServicePrim`。Sinopec 单机 G1 和 G1D 从机器人 payload 继承 `ros2_service_prim`，项目在同名节点上覆盖 `uint inputs:execIn.connect = None`，保留内部运控节点和共享资产。G1D 实测仅设置 `active = false` 时，离线遍历已隐藏该节点，Play 后仍有两个服务端。改动后冷启动复查服务数量和实际读取结果。
+
+上述项目版本依赖进程级服务。只有仍保留完整旧图的场景，才可临时用 `FASIM_ENABLE_PRIM_SERVICE=0 ./run.sh` 排查重复来源。该选项会关闭扩展全部四个服务，避免全局设置。
+
+**通过标准**为引用完整，关节、相机和变体可核验，内部控制节点指向正确机器人，且每个 Prim 服务只有一个可用提供者。
 
 ## 4. 配置机器人 description 和全身控制
 
@@ -827,6 +834,8 @@ uniform asset[] omni:scripting:scripts = [@../../../../../../../robot-policy-dep
 约定 `~/FaSim-Isaac` 与 `~/robot-policy-deployment` 为同级目录，站立仓库必须使用 `robot-policy-deployment` 这个名称。当前 G1 场景已改用跨仓库相对脚本引用，不绑定用户名；若修改仓库布局，需要重新设置脚本绑定。换 articulation 根还要核对控制脚本的 `ROOT`。
 
 G1 内部 ROS 节点使用 `split_body`、`enableBody=false`、`ocs2_arm_controller`、`isaac_waist.info`。腿／腰在 `isaac_sim` 描述中只提供 state，防止与站立策略争抢指令。G1 SDG 实际 DOF 为 33，不是产品宣传的关节数。
+
+G1 的关节根位于 `G1_Lower`，两只 Dex1 的关节位于同级的 `G1_Arms`。若 `joint_state_broadcaster` 报 `left_gripper_joint/position` 不可用，核对 `EE_Left`、`EE_Right` 选择、合成后的关节路径和生成的硬件接口。FaSim 在双侧末端变体所在祖先下仅有当前关节根时，才扩大末端扫描范围。保留骨盆 `targetPrim`，不要硬编码夹爪类型或关闭被动末端过滤。Play 后应能看到左右夹爪控制器激活，且 `/joint_states` 包含两侧主动关节。
 
 本任务采用 Unitree 策略控制 12 个腿部关节，腰由当前驱动配置保持；NVIDIA Balance 控制腿加腰且使用显式 PD，不能不改规划假设就替换进固定腰的 OCS2 配置。
 
