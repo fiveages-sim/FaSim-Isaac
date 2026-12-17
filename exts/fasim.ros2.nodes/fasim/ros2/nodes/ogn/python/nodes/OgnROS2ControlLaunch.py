@@ -36,6 +36,16 @@ _EMIT_SCRIPT = os.path.abspath(
 )
 
 
+def _atm_env_disabled() -> bool:
+    """Return True when host env explicitly disables spawning arms_target_manager."""
+    return os.environ.get("FASIM_DISABLE_ARMS_TARGET_MANAGER", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
 def _read_variant_selection(prim_path: str, variant_set: str) -> str:
     """Return the selection for ``variant_set`` on prim_path, or empty."""
     try:
@@ -1674,7 +1684,10 @@ def _kick_emit(db: og.Database, state: OgnROS2ControlLaunchInternalState) -> boo
         state._ros_setup = str(db.inputs.rosSetup or "")
         state._namespace = namespace
         state._emitted_with_gripper = bool(enable_gripper)
-        enable_atm = bool(getattr(db.inputs, "enableArmsTargetManager", True))
+        enable_atm = (
+            bool(getattr(db.inputs, "enableArmsTargetManager", True))
+            and not _atm_env_disabled()
+        )
         arms = str(getattr(db.inputs, "arms", "") or "").strip()
         cmd, env = _build_emit_popen_args(
             robot=robot,
@@ -1889,7 +1902,10 @@ def _install_controller_manager(
         )
 
     namespace = str(db.inputs.namespace or "")
-    enable_atm = bool(getattr(db.inputs, "enableArmsTargetManager", True))
+    enable_atm = (
+        bool(getattr(db.inputs, "enableArmsTargetManager", True))
+        and not _atm_env_disabled()
+    )
     yaml_path = payload["yaml_path"]
     hand_controllers = list(payload.get("hand_controllers") or [])
     atm_params = str(payload.get("arms_target_manager_params") or "")
@@ -1910,7 +1926,7 @@ def _install_controller_manager(
             "ROS2ControlLaunch: enableArmsTargetManager=true but emit_control "
             "did not return arms_target_manager_params (VR teleop unavailable)"
         )
-    elif atm_params:
+    elif enable_atm and atm_params:
         carb.log_info(
             f"ROS2ControlLaunch: ATM params ready ({atm_params}); "
             "will spawn after controller activate"

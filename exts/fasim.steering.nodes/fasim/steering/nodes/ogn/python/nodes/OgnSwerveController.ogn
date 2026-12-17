@@ -90,7 +90,32 @@
             },
             "flipHysteresis": {
                 "type": "double",
-                "description": ["Extra radians the reversed steer solution must save before the wheel velocity flips sign."],
+                "description": ["Extra radians the other steer solution must save before the wheel velocity sign changes from the previous frame."],
+                "default": 0.0
+            },
+            "maxSteerAngle": {
+                "type": "double",
+                "description": ["Steer range limit in rad for joints that cannot pass ±π. Above 0, steer stays in [-max, max] by taking the reversed solution, and steer distances are measured without wrapping. 0 keeps wrap-around behavior."],
+                "default": 0.0
+            },
+            "cmdTau": {
+                "type": "double",
+                "description": ["First-order low-pass time constant in s applied to the twist before the inverse kinematics while holding steer. 0 disables."],
+                "default": 0.0
+            },
+            "linearAccel": {
+                "type": "double",
+                "description": ["Max change rate of vx/vy in m/s^2 after the low-pass while holding steer. 0 disables."],
+                "default": 0.0
+            },
+            "angularAccel": {
+                "type": "double",
+                "description": ["Max change rate of yaw rate in rad/s^2 after the low-pass while holding steer. 0 disables."],
+                "default": 0.0
+            },
+            "wheelAccel": {
+                "type": "double",
+                "description": ["Max change rate of the wheel velocity command per second while holding steer. 0 disables."],
                 "default": 0.0
             },
             "deltaSeconds": {

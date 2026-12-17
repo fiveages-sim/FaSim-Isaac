@@ -1,0 +1,78 @@
+[package]
+title = "FaSim Isaac Sim Python (Newton)"
+description = "Lightweight Isaac Sim Python experience with Newton Physics Engine"
+version = "6.2.0"
+keywords = ["experience", "app", "usd", "isaacsim", "newton"]
+
+[dependencies]
+"isaacsim.exp.base.python" = {}
+
+# Newton Physics Engine
+"isaacsim.physics.newton" = {}
+"isaacsim.physics.newton.tensors" = {}
+"omni.warp.core" = {}
+
+# Disable PhysX extensions (use Newton instead)
+"omni.physics.stageupdate" = { enabled = false }
+"omni.physics.physx" = { enabled = false }
+"omni.physx.bundle" = { enabled = false }
+"omni.physx.fabric" = { enabled = false }
+"omni.physx.graph" = { enabled = false }
+"omni.physx.camera" = { enabled = false }
+"omni.physx.pvd" = { enabled = false }
+"omni.physx.vehicle" = { enabled = false }
+"omni.physx.demos" = { enabled = false }
+"omni.physx.asset_validator" = { enabled = false }
+"isaacsim.sensors.physx" = { enabled = false }
+"isaacsim.sensors.physx.examples" = { enabled = false }
+"isaacsim.sensors.physx.ui" = { enabled = false }
+"isaacsim.sensors.experimental.physics" = { enabled = false }
+"isaacsim.sensors.physics.nodes" = { enabled = false }
+
+[settings]
+rtx.spg.enabled = true
+exts."isaacsim.physics.newton".auto_switch_on_startup = true
+exts."isaacsim.physics.newton".capture_graph_physics_step = true
+exts."isaacsim.core.simulation_manager".default_engine = "newton"
+exts."isaacsim.ros2.bridge".ros_distro = "system_default"
+
+[settings.exts."omni.physx"]
+enabled = false
+
+[settings.exts."omni.physics.physx"]
+enabled = false
+
+[settings.exts."isaacsim.sensors.physx"]
+enabled = false
+
+[settings.exts."omni.usdphysics"]
+enabled = false
+updateToUsd = false
+updateVelocitiesToUsd = false
+updateParticlesToUsd = false
+updateForceSensorsToUsd = false
+outputVelocitiesLocalSpace = false
+useFastCache = false
+visualizationDisplayJoints = false
+fabricUpdateTransformations = false
+fabricUpdateVelocities = false
+fabricUpdateForceSensors = false
+fabricUpdateJointStates = false
+
+[settings.app."omni.graph.scriptnode"]
+opt_in = true
+
+[settings.app.scripting]
+ignoreWarningDialog = true
+
+[settings.app]
+name = "FaSim-Isaac-Sim-Python-Newton"
+version = "6.2.0"
+vulkan = true
+fastShutdown = true
+useFabricSceneDelegate = true
+file.ignoreUnsavedStage = true
+enableDeveloperWarnings = false
+runLoops.main.rateLimitEnabled = true
+runLoops.main.manualModeEnabled = true
+player.useFixedTimeStepping = true
