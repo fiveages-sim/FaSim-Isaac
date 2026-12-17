@@ -77,6 +77,8 @@ done_when:
       consecutive_frames: 3
       tools:
         right: {gripper_min: 0.034, distance_min: 0.045}
+        # Exclude a parcel pushed into alignment by the receiving gripper.
+        left: {distance_min: 0.045}
     - id: left_lift
       reference: handover_zone
       z_range: [0.07, 0.30]

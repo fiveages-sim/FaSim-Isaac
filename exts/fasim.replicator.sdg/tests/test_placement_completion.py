@@ -54,6 +54,16 @@ class PlacementTests(unittest.TestCase):
         self.feed('source_zone',.12,'right');self.feed('handover_zone',.025,'right',n=20)
         self.assertEqual(self.c.phase,1);self.assertIsNone(self.c.finalize())
 
+    def test_receiver_cannot_correct_handover_after_contact(self):
+        live = ROOT / 'exts/fasim.replicator.sdg/configs/fiveages_w2/tasks/parcel_relay.yaml'
+        self.assertEqual(self.cfg, yaml.safe_load(live.read_text())['done_when'])
+        self.feed('source_zone', .12, 'right')
+        self.feed('handover_zone', .025, 'left', n=10)
+        self.assertEqual(self.c.phase, 1)
+        self.feed('handover_zone', .12, 'left')
+        self.feed('destination_zone', .025, n=10)
+        self.assertIsNone(self.c.finalize())
+
     def test_cube_yaw_symmetry_and_bad_alignment(self):
         self.sequence();self.feed('destination_zone',.025,n=10,yaw=np.pi/2)
         self.assertIsNotNone(self.c.finalize())
