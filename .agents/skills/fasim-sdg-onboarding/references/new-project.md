@@ -81,7 +81,9 @@ PY
 
 A：按 [integration.md](integration.md) 验收资产/运控。B：在恢复初态的场景里，先 HOME/夹爪/小移动，接着单步抓取，再跑完整任务。仿真有其他目标发送器时先停止竞争源；双足按专章由 runner 启动。保留首条异常和状态，不以调大超时/放宽精度绕过错误。
 
-W2 实测提示：`ROS=fiveages` 内部运控 active 不保证同时提供 `/get_prim_attribute`；`GetEntityState` 与该服务来自不同节点。使用 grasp 子 frame 或 ee_tip 前检查服务图，缺失时可在项目 env 层接入现有 `isaacsim.ros2.bridge.ROS2ServicePrim` 的 tick/context，无需改 composer。WBC current_state/fsm_state 为 transient-local 保留消息，状态检查需匹配 QoS；节点存在不证明底盘已锁，读取 BASE_LOCKED 枚举并由 YAML 确认模式命令。
+使用 grasp 子 frame 或 ee_tip 前，按[手册第 3 节](../../../../docs/SDG_HANDBOOK.md)检查 `ros2 service info /get_prim_attribute`，确认只有一个服务端并试读实际属性。`fasim.ros2.nodes` 0.1.3 默认提供进程级 Prim 服务，旧 W2 项目可能已带 `ROS2ServicePrim`。先核对两者，避免重复添加图节点。
+
+WBC current_state/fsm_state 为 transient-local 保留消息，状态检查需匹配 QoS；节点存在不证明底盘已锁，读取 BASE_LOCKED 枚举并由 YAML 确认模式命令。
 
 W2 当前 WBC 退出 OCS2 会恢复默认全身模式。任务在进入 OCS2 后显式设置并确认身体、底盘、双臂模式；退出回 HOLD 后的默认身体状态不能用于反推任务中模式未生效。只需初始化验收时，可复用项目 control_check YAML，经 SDG 启动器运行 HOME/模式切换并返回 HOLD，不把它的成功当作完整抓放通过。用户暂停随机化时，正式任务 randomize 留空，历史采样片段不自动合并。
 

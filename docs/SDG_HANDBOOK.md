@@ -279,7 +279,17 @@ G1D articulation 根为 `/World/G1D`。以下三处必须一致：资产 `ROS2Co
 | `useSimTime` | `true`，同时发布 `/clock` |
 | `rosSetup` | 复用 run.sh 的本机 workspace，清除旧机器绝对路径 |
 
-保留 TF、物体状态和 prim 属性服务。`/get_entity_state` 与 `/get_prim_attribute` 是不同服务；后者需要对应 `ROS2ServicePrim` 图节点，单开仿真控制扩展不会补齐。
+保留 TF、物体状态和 prim 属性服务。`/get_entity_state` 查询物体实时状态，`/get_prim_attribute` 读取 USD 属性，例如局部抓取偏移。
+
+`fasim.ros2.nodes` 0.1.3 默认通过进程级节点 `/fasim_prim_service` 提供 `/get_prims`、`/get_prim_attributes`、`/get_prim_attribute` 和 `/set_prim_attribute`。新场景优先复用这组服务。旧场景（例如 W2 包裹接力）可能在图中已有 `ROS2ServicePrim`。Play 后在相同 ROS 域和 RMW 下核对服务端数量。
+
+```bash
+ros2 service info /get_prim_attribute
+ros2 service call /get_prim_attribute isaac_ros2_messages/srv/GetPrimAttribute \
+  "{path: '/World/room/scene/parcel', attribute: 'xformOp:translate'}"
+```
+
+上例使用 W2 包裹接力场景，其他项目替换成存在的 prim 和属性。期望 `Services count` 为 1，查询返回 `success: true`。若数量为 0，先检查扩展启动日志、`isaac_ros2_messages` 和 ROS 环境。若确认扩展和旧图重复提供服务，可在启动旧场景时用 `FASIM_ENABLE_PRIM_SERVICE=0 ./run.sh` 仅对本次进程关闭扩展的四个服务，再核对任务所需服务。不要将这个兼容选项设为全局默认。
 
 **通过标准**：引用完整，关节／相机／变体可核验，内部控制节点指向正确机器人。
 
