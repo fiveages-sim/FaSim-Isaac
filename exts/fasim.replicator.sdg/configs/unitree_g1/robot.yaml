@@ -94,7 +94,7 @@ planning:
     right: right_tcp
 
 # 辅助回放初版：仅供回放使用，不改变采集/训练参数。
-# 指令语义见 docs/SDG_REPLAY.md；关节回放保留当前场景增益。
+# 指令语义见 docs/sdg/SDG_REPLAY.md；关节回放保留当前场景增益。
 replay:
   version: 1
   namespace: ""

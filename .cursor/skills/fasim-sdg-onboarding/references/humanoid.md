@@ -46,7 +46,7 @@ cd ~/FaSim-Isaac
   --rounds 1 --every 10 --camera all --no-export
 ```
 
-分别报告站立运行、动作执行、采集完整、任务几何成功四项。是否要求任务成功以本次用户目标为准，不把旧测试允许失败的范围套到新任务。基础运行证据见仓库 `docs/G1_SDG_RETEST_20261202.md`；后续 [倾斜与 TF 审计](../../../../docs/G1_EE_FRAME_AUDIT_20261203.md) 记录的是早期时间轴偏移与世界目标一次转换问题；后续 TF 修复与反馈插入见 [最新验证](../../../../docs/G1_TF_INSERT_VALIDATION_20261203.md)。时间轴修复已落地，持续 world 保持仍未实现。物理视图失效导致的 runner 中断也不能写成已经根治。相关方案见 [后续开发](../../../../docs/SDG_NEXT_DEVELOPMENT.md)，属于附加模块，不改变部署主线。
+分别报告站立运行、动作执行、采集完整、任务几何成功四项。是否要求任务成功以本次用户目标为准，不把旧测试允许失败的范围套到新任务。基础运行证据见仓库 `docs/archive/unitree/G1_SDG_RETEST_20261202.md`；后续 [倾斜与 TF 审计](../../../../docs/archive/unitree/G1_EE_FRAME_AUDIT_20261203.md) 记录的是早期时间轴偏移与世界目标一次转换问题；后续 TF 修复与反馈插入见 [最新验证](../../../../docs/archive/unitree/G1_TF_INSERT_VALIDATION_20261203.md)。时间轴修复已落地，持续 world 保持仍未实现。物理视图失效导致的 runner 中断也不能写成已经根治。相关方案见 [后续开发](../../../../docs/archive/design/SDG_NEXT_DEVELOPMENT.md)，属于附加模块，不改变部署主线。
 
 ## 新电脑的仓库位置
 

@@ -85,14 +85,16 @@ W2 实测提示：`ROS=fiveages` 内部运控 active 不保证同时提供 `/get
 
 W2 当前 WBC 退出 OCS2 会恢复默认全身模式。任务在进入 OCS2 后显式设置并确认身体、底盘、双臂模式；退出回 HOLD 后的默认身体状态不能用于反推任务中模式未生效。只需初始化验收时，可复用项目 control_check YAML，经 SDG 启动器运行 HOME/模式切换并返回 HOLD，不把它的成功当作完整抓放通过。用户暂停随机化时，正式任务 randomize 留空，历史采样片段不自动合并。
 
-Approach 残差大时，先对齐编排日志、`/fsm_state` 和控制器安全日志的时间线，检查是否先自碰撞保护退出 OCS2、后报到达超时。对于使用 `last_sent_joint_positions_` 的碰撞检查，需用冻结的 planning URDF 同时复算原始 `joint_pos_cmd` 与 `joint_pos`，仅看实测关节可能漏掉触发点。固定布局重跑可达不代表过渡路径稳定；保持保护和成功阈值，优先以项目 YAML 的安全准备姿态/过渡点分离大转腕和跨身平移，再测采集负载。W2 实例与证据见仓库 `docs/W2_RUN051_DIAGNOSIS_20261206.md`；其关节值不是其他机型的通用参数。
+Approach 残差大时，先对齐编排日志、`/fsm_state` 和控制器安全日志的时间线，检查是否先自碰撞保护退出 OCS2、后报到达超时。对于使用 `last_sent_joint_positions_` 的碰撞检查，需用冻结的 planning URDF 同时复算原始 `joint_pos_cmd` 与 `joint_pos`，仅看实测关节可能漏掉触发点。固定布局重跑可达不代表过渡路径稳定；保持保护和成功阈值，优先以项目 YAML 的安全准备姿态/过渡点分离大转腕和跨身平移，再测采集负载。W2 实例与证据见仓库 `docs/archive/w2/collection/W2_RUN051_DIAGNOSIS_20261206.md`；其关节值不是其他机型的通用参数。
 
 固定失败布局复现可先手动 `randomize --seed ... --episode ... --data-dir ...`，再 `auto --skip-randomize`；这种方式不会自动把外部layout写入每轮会话。单独保存实际应用的manifest及来源/会话映射，并核对首帧物体和静态目标；不能事后把重采样结果冒充当时的布局记录。
 
 
+双臂出现方向相反的固定偏差时，比较同一帧左右 TCP 间距与 FK，区分装配问题与世界原点平移。W2 的 M6 安装点随描述更新到 ±68 mm。核对初始变换和固定关节锚点是否同步，详见[回归记录](../../../../docs/archive/SDG_REGRESSION_20261217.md)。
+
 ### 场景摆位与控制器世界原点
 
-移动/旋转机器人资产后，必须同时比较 USD 刚体实测世界位姿、控制器 current_pose 及 TF world/odom；同叫 world 不代表同一个原点。W2 前移50 mm后发现固定50 mm差，项目通过无物理属性的 `motion_world_origin` 表达控制器 odom 原点，编排 runtime 的 base_link_entity_path 指向这个固定参考、frame_id=odom，再由 motion_frame_id=world 走已有 TF。真实机器人 base_prim/articulation 仍指向物理 base_link。参考应从实测/控制器初始化语义推导，不可把动态底座的某次采样随意当固定原点。世界偏移不要写成 object_position_offset（该字段是物体局部系，会随物体转动）。细节及适用边界见仓库 `docs/SDG_RANDOMIZATION_V2.md` 的前移修正记录。
+移动/旋转机器人资产后，必须同时比较 USD 刚体实测世界位姿、控制器 current_pose 及 TF world/odom；同叫 world 不代表同一个原点。W2 前移50 mm后发现固定50 mm差，项目通过无物理属性的 `motion_world_origin` 表达控制器 odom 原点，编排 runtime 的 base_link_entity_path 指向这个固定参考、frame_id=odom，再由 motion_frame_id=world 走已有 TF。真实机器人 base_prim/articulation 仍指向物理 base_link。参考应从实测/控制器初始化语义推导，不可把动态底座的某次采样随意当固定原点。世界偏移不要写成 object_position_offset（该字段是物体局部系，会随物体转动）。细节及适用边界见仓库 `docs/sdg/SDG_RANDOMIZATION_V2.md` 的前移修正记录。
 
 ### 桌面双臂任务：回位、模式及多目标复用
 
@@ -118,11 +120,11 @@ motion:
 
 这些字段是通用任务绑定配置。SDG task_key 和编排 task_key 可以不同，但必须显式绑定；HOME 与任务失败后的动作由编排定义，不再使用旧的 failure_recovery 配置。
 
-**成功检测边界**：默认 done_when 保留原竖直插管几何判据；有序提起/放置/释放可选 `type: placement_sequence`，先读仓库 `docs/SDG_PLACEMENT_COMPLETION.md`。逐任务定义参考、容差、连续帧与实际夹爪/工具字段，录制随机化后的静态目标。中间阶段按顺序锁存，最终只看末尾连续帧；用“缺中间阶段、夹持悬空、最终掉落、缺字段”等负例验证。它不是任意抓放/开门的表达式引擎；超出能力时先报告缺口，不配置假 rack 或把进程退出0当成功。
+**成功检测边界**：默认 done_when 保留原竖直插管几何判据；有序提起/放置/释放可选 `type: placement_sequence`，先读仓库 `docs/sdg/SDG_PLACEMENT_COMPLETION.md`。逐任务定义参考、容差、连续帧与实际夹爪/工具字段，录制随机化后的静态目标。中间阶段按顺序锁存，最终只看末尾连续帧；用“缺中间阶段、夹持悬空、最终掉落、缺字段”等负例验证。它不是任意抓放/开门的表达式引擎；超出能力时先报告缺口，不配置假 rack 或把进程退出0当成功。
 
 ### 可移动视觉目标区
 
-2026-12-04 新增 opt-in 随机化 v2（开发验证版）：新任务需要同时移动自由刚体与普通 Xform 时，先读仓库 `docs/SDG_RANDOMIZATION_V2.md`，用项目独立 YAML + 独立 data-dir 做 snapshot → preview → apply → restore-baseline；严格区分已实现字段与原设计提案。支持受限 selector、矩形区域、显式 footprint 和确定性 seed/episode；无 IK/碰撞约束。G1/G1D 不自动迁移；用户未要求启用或随机布局动作尚未通过时，正式 task.randomize 保持原值。不得把纯视觉标记交给 RigidPrim 试读或运行时补 physics schema。
+2026-12-04 新增 opt-in 随机化 v2（开发验证版）：新任务需要同时移动自由刚体与普通 Xform 时，先读仓库 `docs/sdg/SDG_RANDOMIZATION_V2.md`，用项目独立 YAML + 独立 data-dir 做 snapshot → preview → apply → restore-baseline；严格区分已实现字段与原设计提案。支持受限 selector、矩形区域、显式 footprint 和确定性 seed/episode；无 IK/碰撞约束。G1/G1D 不自动迁移；用户未要求启用或随机布局动作尚未通过时，正式 task.randomize 保持原值。不得把纯视觉标记交给 RigidPrim 试读或运行时补 physics schema。
 
 布局测试与动作测试分开：每轮先确认底座世界姿态、夹爪已释放且远离待移动物体。编排超时或底盘偏转后先重载/确认恢复，恢复检查失败就停止该轮，不因包装脚本退出而继续。W2 曾发现远端超时及偏转，前移并修正坐标原点后两个失败样本已通过，仍需明确记录成功和失败 seed；布局读回成功不等于动作可达。可依用户要求先通过项目机器人摆位调整工作空间，再按相同 seed 复测，不默默放宽容差。位移/偏航与倾倒均需监测。
 
@@ -131,7 +133,7 @@ motion:
 
 随机化、编排查询与数采回放是不同通路：`randomize.py` 有非刚体 Xform 回退，但当前 `scripts/live_capture.py` 对 `tracked_prims` 创建 `RigidPrim`。纯视觉标记不能仅靠列进 `tracked_prims` 就宣称姿态录制及回放已支持；它在 RGB 中可见也不证明离线重新渲染时能还原位置。v2 的 layout manifest 已可记录静态框；回合内不动的普通 Xform 另用 `static_prims` 在 arm 时快照并写入每帧 object 字段及 session。它不追踪回合内移动参考，回放/重渲染消费仍待开发；将此项列为待验证/待开发，不能为绕过接口默认给标记添加会受重力影响的刚体。离线 USD 验证不替代 PhysX、ROS 和相机实测。
 
-W2 桌面接力案例及当前边界见 [W2 接入记录](../../../../docs/W2_SDG_ONBOARDING_20261204.md)。注意 USD 的 Chassis/Pad 选择与 description xacro 默认值分别核对；`Pad=type1` 不自动证明运控 TCP 或碰撞包络匹配。项目 HOME 冒烟任务不能冒充完整任务注册到 SDG。
+W2 桌面接力案例及当前边界见 [W2 接入记录](../../../../docs/archive/w2/collection/W2_SDG_ONBOARDING_20261204.md)。注意 USD 的 Chassis/Pad 选择与 description xacro 默认值分别核对；`Pad=type1` 不自动证明运控 TCP 或碰撞包络匹配。项目 HOME 冒烟任务不能冒充完整任务注册到 SDG。
 
 调用 `sdg.sh motion --robot ... --task ... --check` 验证绑定，再通过菜单选择机器人→任务→新建批次，检查显示的 workspace 和输出位置。按 smoke、完整采集项、一轮任务、两轮一键采集（成功检测适用时）、pack/diag 顺序验收。数据位置为 `<data-root>/<robot>/<task>/<batch>/{raw,npz,lerobot}`。FK 使用会话内模型快照；世界系基座反解是标签构造，不是 world 保持控制。
 

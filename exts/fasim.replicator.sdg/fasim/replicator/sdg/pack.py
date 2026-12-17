@@ -342,7 +342,7 @@ def pack_episode(
     # 关节角）可由 Isaac get_dof_position_targets 直读 drive。同步读取
     # 不等于动态 lag=0；FK(drive目标)也不等于上游 MPC 的 EE 参考。
     # W2 通过同轨迹分层对照确认重新送入上游会增加动态响应，见
-    # docs/W2_CONTROL_LAYER_AUDIT_20261209.md；这里仍保留既有导出语义。
+    # docs/archive/w2/inference/W2_CONTROL_LAYER_AUDIT_20261209.md；这里仍保留既有导出语义。
     # 所以用 FK 反算 —— 用的是**运控自己加载的那份** planning URDF，
     # 与 OCS2 的 eeFrame 同源。
     #

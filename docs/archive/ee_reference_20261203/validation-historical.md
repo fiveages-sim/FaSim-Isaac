@@ -1,4 +1,4 @@
-> 历史验收记录：实验已撤回；数据和结论保留，不表示当前代码仍提供该接口。见 [归档总说明](../../SDG_CONTROLLER_EE_REFERENCE_ARCHIVE.md)。
+> 历史验收记录：实验已撤回；数据和结论保留，不表示当前代码仍提供该接口。见 [归档总说明](SDG_CONTROLLER_EE_REFERENCE_ARCHIVE.md)。
 
 # EE 参考 v2：动作阶段验收与运控改动审查
 

@@ -164,7 +164,7 @@ def _gripper_switch_series(
     """从 ``episode.npz`` 的 ``joint_pos_cmd`` 推出每帧的夹爪**开合开关量**。
 
     显式 config 提供端点时优先使用 export_contract；下文为旧任务兼容推断。
-    新夹爪不能假定初始位是独立 idle，见 docs/SDG_EXPORT_CONTRACT.md。
+    新夹爪不能假定初始位是独立 idle，见 docs/sdg/SDG_EXPORT_CONTRACT.md。
 
     为什么是开关量而不是关节位置
     ----------------------------

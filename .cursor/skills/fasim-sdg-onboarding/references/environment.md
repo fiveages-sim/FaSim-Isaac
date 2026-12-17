@@ -1,24 +1,13 @@
 # 环境盘点与补齐
 
-已有仓库先检查，不重新 clone。下面的分支是 2026-12-03 文档归档时的 SDG 开发分支，不是永久要求；若能力已经合入 main，应使用包含所需实现且与资产兼容的提交。
-
-| 仓库 | 当时的开发分支 | 要检查的能力 |
-|---|---|---|
-| FaSim-Isaac | `feature/ros2-control-node` | 内置运控扩展、SDG、Newton 启动 profile |
-| `robots` 子模块 | `feature/fix-newton` | articulation、ROS/Physics/EE 变体 |
-| `environment/fa-project-usd` | `feature/sinopec-test-tube-picking` | 示例测试环境；新项目可以使用自己的资产 |
-| lerobot_ros2 | `feature/uv` | uv 环境、编排配置、推理入口 |
-| ros2_ws 的 robot-descriptions | `feature/agilex` | description、内部硬件接口、控制配置 |
-| description 内的 humanoid/Unitree | `feature/g1-isaac-control` | 仅 G1/G1D 参考适配需要 |
-
-父仓 SHA 不足以复现。记录递归子模块 SHA；初始化/更新脚本可能跟随分支，运行后再次确认 gitlink。不要以 `git submodule update --remote --recursive` 作为环境修复的默认操作。
+已有仓库先核对实际检出版本和本机配置。新电脑按[手册第 1、2 节](../../../../docs/SDG_HANDBOOK.md)准备配套仓库，资产按已发布的父仓指针初始化。G1/G1D 需要 Unitree 描述，W2 还需 Gen2、M6_CCS 和夹爪描述。部署 G1 时额外核对站立策略仓库。旧分支名和提交只用于定位历史差异。
 
 ## 1. 判断是否真的缺环境
 
 先看盘点脚本输出，再检查本地覆盖：
 
 - FaSim 启动：`config/fa_sim.local.conf`，未配置的值回落到 `config/fa_sim.conf`。SDG 共享路径：`config/sdg.local.json`（忽略提交），用菜单或 configure 设置；环境变量优先，启动配置中的旧赋值也可能覆盖它。
-- 精确 SHA 与未交付的本机改动见 handbook 第 1 节；父仓 push 不会自动交付子模块／独立策略仓库的修改。
+- 记录实际 SHA 和未交付的本机改动；父仓 push 不会自动交付子模块／独立策略仓库的修改。
 - lerobot_ros2：`.fa-env.toml` 和 `.fa-env.local.toml`；后者可能覆盖前者的 ROS 工作空间。
 - `run.sh --help`、`run.sh --list-kit-profiles`、`init.sh --help` 和 `sdg.sh --help` 是当前分支的 CLI 真源。
 - ROS 2 Jazzy/Python 3.12 是这套参考部署环境；Isaac SDG 使用 6.2.0 及以上，升级版本必须复测扩展。参考机器实际为 6.2.0-rc.14，不能把它写成所有 6.x 均验证。
@@ -46,11 +35,11 @@ CMAKE_BUILD_PARALLEL_LEVEL=4 colcon build --symlink-install --executor sequentia
 source install/setup.bash
 ```
 
-这是一条按机器人选择的增量编译命令，不是整个工作空间全量构建。当前G1/G1D闭包为36包。新机器人替换Unitree description/夹爪包并补上自定义controller；修改xacro后重跑该命令，不重新init。必要包包括当前机器人的 description、robot_common_launch、控制器、OCS2 与对应消息接口。通过 `ros2 pkg prefix <package>` 确认来自选定 workspace，不能仅看“目录存在”。新增/修改 xacro、YAML、info 后要重建，并重启 Isaac 以加载新 install。
+这是一条按机器人选择的增量编译命令，不是整个工作空间全量构建。新机器人替换Unitree description/夹爪包并补上自定义controller；修改xacro后重跑该命令，不重新init。必要包包括当前机器人的 description、robot_common_launch、控制器、OCS2 与对应消息接口。通过 `ros2 pkg prefix <package>` 确认来自选定 workspace，不能仅看“目录存在”。新增/修改 xacro、YAML、info 后要重建，并重启 Isaac 以加载新 install。
 
 ### FaSim
 
-`./init.sh` 菜单 1 按需初始化资产；菜单 4 准备对应 Isaac 版本的 Jazzy underlay；菜单 5 安装 `fasim.steering.nodes`、`fasim.ros2.nodes`、`fasim.replicator.sdg` 并写入 Kit 配置。重装 Isaac 后重做扩展安装。不要把“扩展搜索路径存在”当成“扩展已启用”。
+菜单 4 可以准备对应 Isaac 版本的 Jazzy underlay。先运行 `./init.sh --check-sdg`。缺扩展时执行 `./init.sh --install-sdg` 或选菜单 6。该安装器检查当前仓库的扩展链接以及 Kit 的依赖表。菜单 5 另外安装环境隔离并修改脚本授权。切换安装位置后，核对 `ISAACSIM_DIR` 和本机启动配置是否一致。
 
 本机覆盖示例，路径用当前机器值：
 
@@ -65,9 +54,9 @@ RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 
 这是参考采集启动组合，但 `newton-physx` 预设不会切换求解器。**启动完成 → 在 Isaac 内切到 PhysX 并读回确认 → 打开任务 USDA → Play/内部运控就绪 → SDG 采集**；每次重启同样执行。当前 SDG 按 PhysX 的刚体/tensor 功能验收。可在 Isaac 内调用 `SimulationManager.switch_physics_engine("physx")`，再检查 `get_active_physics_engine()=="physx"`；不得在普通系统 Python 中调用。Kit 名称、资产 `Physics` 变体和实际求解器需一起检查，不要仅凭 `newton` 字样强制改资产变体。由 FaSim `run.sh` 依次 source underlay/运控 workspace；不要绕过其 ROS 动态库处理直接照搬系统终端环境。
 
-批量重启若未生成PhysX就绪证据，先区分启动/场景初始化、引擎切换与socket服务各阶段。2026-12-07 W2第27轮后的重启在任务USDA加载前报`Cannot create a PhysicsScene without a USD stage`并持续重复Newton初始化警告；监督脚本的统一socket超时并不证明socket本身有错。用户要求异常即停时，保留已采RAW和批次/随机化续采编号，停止后续轮次，不通过延长超时或自动重试掩盖未定位的异常；收尾恢复临时启动配置。具体记录见仓库`docs/W2_SDG_APPEND30_20261207.md`。
+批量重启若未生成PhysX就绪证据，先区分启动/场景初始化、引擎切换与socket服务各阶段。2026-12-07 W2第27轮后的重启在任务USDA加载前报`Cannot create a PhysicsScene without a USD stage`并持续重复Newton初始化警告；监督脚本的统一socket超时并不证明socket本身有错。用户要求异常即停时，保留已采RAW和批次/随机化续采编号，停止后续轮次，不通过延长超时或自动重试掩盖未定位的异常；收尾恢复临时启动配置。具体记录见仓库`docs/archive/w2/collection/W2_SDG_APPEND30_20261207.md`。
 
-该次W2恢复通过“Kit启动先禁物理步进 → 脚本同步STOP → 确认有效匿名stage → 切PhysX并读回 → 恢复物理步进 → 加载任务/Play”完成，两次冷启动及剩余3轮通过。配置`/app/player/playSimulations=false`仅限启动保护，PhysX就绪后须恢复true；不要以固定等待若干app update代替阶段检查。底层最早PLAY触发源尚未复现，不宣称SDK已修复。实现和证据见仓库`docs/W2_ISAAC_STARTUP_RECOVERY_20261207.md`。
+该次W2恢复通过“Kit启动先禁物理步进 → 脚本同步STOP → 确认有效匿名stage → 切PhysX并读回 → 恢复物理步进 → 加载任务/Play”完成，两次冷启动及剩余3轮通过。配置`/app/player/playSimulations=false`仅限启动保护，PhysX就绪后须恢复true；不要以固定等待若干app update代替阶段检查。底层最早PLAY触发源尚未复现，不宣称SDK已修复。实现和证据见仓库`docs/archive/w2/collection/W2_ISAAC_STARTUP_RECOVERY_20261207.md`。
 
 ### lerobot_ros2
 

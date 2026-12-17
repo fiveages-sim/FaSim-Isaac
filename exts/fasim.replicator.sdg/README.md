@@ -10,32 +10,20 @@
 
 ## 阅读入口与适用范围
 
-初次部署或接入新机器人，先用 [Cursor 接入技能](../../.cursor/skills/fasim-sdg-onboarding/SKILL.md) 盘点已有环境，再读本页的采集接口。主链路是 **Isaac 内置运控 + Replicator/仿真状态采集**，不是从 ROS 话题录制。
-
-`docs/TOPIC_CAPTURE_SETUP.md`、benchmark 和 DEBUG_LOG 保存历史对照实验；其中的外部运控步骤不应套到 `ROS=fiveages` 主链路。
+新电脑按[SDG Handbook](../../docs/SDG_HANDBOOK.md)完成部署。[接入 Skill](../../.cursor/skills/fasim-sdg-onboarding/SKILL.md)用于盘点已有环境和新增任务。本文说明采集接口，旧版话题采集对照和早期实验见[归档目录](../../docs/archive/README.md)。
 
 ## 快速开始
 
+在 FaSim 根目录运行 `./init.sh --install-sdg`、`./init.sh --check-sdg`。使用 `./run.sh` 的 `newton-physx` 预设，先切换到 PhysX 再加载项目场景。G1 等站立策略触发 Play，G1D、W2 直接 Play。另开终端进入扩展目录。
+
 ```bash
-# 1) 启动 Isaac，打开测试场景；确认 ROS=fiveages 后按机器人启动顺序 Play
-#    内部控制器正常后才采集；仅执行 run.sh 不会自动完成场景配置
-cd ~/FaSim-Isaac && ./run.sh
-
-# 2) 交互式采集（推荐）
 cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
-./scripts/sdg.sh                # 无参数 = 主菜单
-#   → 采集 → 选采集项/相机/频率 → 跑编排 → 回主菜单选「结束采集」
-
-# 3) 转格式 + 体检
-./scripts/sdg.sh pack ~/fasim_data/run_01      # 提示缺 --robot 时补上
-./scripts/sdg.sh diag ~/fasim_data/run_01/episode.npz
-./scripts/sdg.sh shots ~/fasim_data/run_01 --segment   # 相机联络图
+./scripts/sdg.sh doctor
+./scripts/sdg.sh motion --check --robot unitree_g1d --task sinopec_test_tube
+./scripts/sdg.sh
 ```
 
-主菜单会记住上次的机器人/任务/参数（`~/.cache/fasim_sdg/menu_state.json`），
-下次回车即沿用。
-
----
+在菜单中选择机器人、任务和批次。先验证独立编排，恢复初态后再执行一键数采。核对每轮任务标签和相机检查结果，详见[交互与批次](../../docs/sdg/SDG_INTERACTIVE_BATCHES.md)。
 
 ## 部署
 
@@ -50,7 +38,7 @@ cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
 
 ### 1. 让 Isaac 加载扩展
 
-在 FaSim 根目录运行 `./init.sh`，选择菜单 **5**，将本仓库扩展链接到 Isaac 的 `extsUser` 并写入 Kit 依赖。确认 `ISAACSIM_DIR` 指向实际安装位置，完成后重启 Isaac。扩展搜索路径中有目录，不代表该扩展已启用。
+使用上面的安装命令或 `./init.sh` 菜单 6，完成后重启 Isaac。菜单 5 还会更改启动环境与脚本授权。
 
 **验证加载成功**：Isaac 终端应打印：
 
@@ -82,15 +70,7 @@ export LE_ROBOT_PYTHON=/path/to/python    # export（需要 lerobot）
 
 ### 3. LeRobot 导出（可选）
 
-`sdg.sh export` 需要能 `import lerobot` 的 python。默认按以下顺序找：
-
-1. `$LE_ROBOT_PYTHON`
-2. `~/lerobot_ros2/.venv/bin/python`
-3. `~/miniconda3/envs/lerobot-ros2/bin/python`
-4. 当前解释器
-
-找不到会明确报错（不静默降级）。若你没有 lerobot 环境，`export` 用不了，
-但**采集和体检完全不受影响**。
+导出使用 `lerobot_ros2` 的 `.venv-train`。按手册第 10 节指定解释器并验证视频解码、夹爪和 EE 语义。检查自身安装时先看 `./scripts/sdg.sh export --help`。编排环境 `.venv` 保持 ROS 所需的 NumPy 版本。
 
 ### 4. 自检
 
@@ -146,7 +126,7 @@ cp configs/unitree_g1d/robot.yaml configs/<new_robot>/robot.yaml
 $EDITOR configs/<new_robot>/tasks/<new_task>.yaml
 ```
 
-复用已有数据类型和任务能力时，主要修改配置。不同任务名需核对 `motion_launch.py` 的 `DEFAULT_MAP`；新动作需在 composer 注册技能；非插入任务需扩展 `completion.py` 或采用明确的人工标签。不能仅改 object/rack 名称就认为完成了成功判据适配。
+用任务 YAML 的 `motion.workspace`、`motion.robot` 和 `motion.task` 指向项目编排，先检查 composer 注册的技能。内置判据包括插管和 [placement_sequence](../../docs/sdg/SDG_PLACEMENT_COMPLETION.md)。其他任务须确认评估语义，必要时采用人工验收。
 
 若目录下只有一个候选，`sdg.sh` 会自动选中；有多个才问。
 
@@ -444,15 +424,6 @@ WARN 物理步频不一致：unitree_g1d/xxx 声明 100 Hz，场景设定 200.00
 ```
 exts/fasim.replicator.sdg/
 ├── configs/                      机器人/任务配置（唯一需要改的地方）
-├── docs/                         调试记录 / 方案评测 / 外部数据集分析
-│   ├── DEBUG_LOG.md
-│   ├── TOPIC_CAPTURE_SETUP.md
-│   ├── benchmark-vs-topic-capture.md
-│   ├── colleague-dataset-analysis.md      ← 同事 data-collector-platform 数据体检
-│   ├── analysis_dcp_dataset.py            上文的复现脚本
-│   ├── data-organization-and-batch.md     ← 目录结构 / 采集预设 / 批量处理
-│   ├── frame-duplication-metrics.md       数据判据方法论（别用均值判重复）
-│   └── ACT_TRAINING_ROADMAP.md            ACT 训练与推理路线
 ├── fasim/replicator/sdg/
 │   ├── live_capture.py           ← 实际采集逻辑（由扩展调用）
 │   ├── live_replay.py            同实例回放（joints / ee）
