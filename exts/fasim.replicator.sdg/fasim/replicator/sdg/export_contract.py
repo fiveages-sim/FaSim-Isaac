@@ -37,16 +37,23 @@ def validate(config, *, resolved=True):
             raise ValueError('Explicit grippers must define both left and right')
         for g in c['grippers'].values():
             _keys(g, ('joint', 'position_at_zero', 'position_at_one', 'idle_position',
-                      'idle_tolerance', 'initial_state'), 'gripper')
+                      'idle_tolerance', 'initial_state', 'open_tolerance'), 'gripper')
             if not isinstance(g.get('joint'), str) or not g['joint']:
                 raise ValueError('gripper.joint is required')
             ends = _vector([g.get('position_at_zero'), g.get('position_at_one')], 2)
             if abs(ends[1] - ends[0]) < 1e-9:
                 raise ValueError('Gripper endpoints must differ')
+            if 'open_tolerance' in g:
+                tol = g['open_tolerance']
+                if (type(tol) not in (float, int)
+                        or not 0 < tol < abs(ends[1] - ends[0]) / 2):
+                    raise ValueError('open_tolerance must be positive and less than half the stroke')
             if 'idle_position' in g:
                 idle, tol = _vector([g['idle_position'], g.get('idle_tolerance', 1e-6)], 2)
                 if tol <= 0 or np.min(np.abs(ends - idle)) <= tol:
                     raise ValueError('Idle must be distinct from both gripper endpoints')
+                if 'open_tolerance' in g and abs(ends[1] - idle) <= tol + g['open_tolerance']:
+                    raise ValueError('Idle and open ranges must not overlap')
                 if g.get('initial_state', 1) not in (0, 1):
                     raise ValueError('initial_state must be 0 or 1')
             elif 'idle_tolerance' in g or 'initial_state' in g:
@@ -192,6 +199,11 @@ def gripper_switches(names, commands, n, config):
         prev = g.get('initial_state', 1)
         for i, v in enumerate(seq):
             if 'idle_position' not in g or abs(v-g['idle_position']) > g.get('idle_tolerance', 1e-6):
-                prev = float(abs(v-g['position_at_one']) < abs(v-g['position_at_zero']))
+                # Binary requests with contact feedback may hold past mid-stroke.
+                distance = abs(v - g['position_at_one'])
+                if 'open_tolerance' in g:
+                    prev = float(distance <= g['open_tolerance'])
+                else:
+                    prev = float(distance < abs(v - g['position_at_zero']))
             out[i, col] = prev
     return out.tolist()

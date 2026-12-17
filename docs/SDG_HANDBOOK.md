@@ -648,6 +648,8 @@ env -u PYTHONPATH ./scripts/sdg.sh export-check \
 
 该 G1D 推理链路要求 `ee_absolute_gripper`：16 维双臂末端绝对位姿（位置及 xyzw 四元数）加左右夹爪开关量，0 为闭合、1 为张开。默认 `absolute` 是关节指令，不能拿来喂当前末端推理接口。换机器人后必须重新核对动作 frame、顺序和夹爪语义。 W2在2026-12-06首次抽检发现旧夹爪导出推断不适用RG75：原始指令有开合，导出却全为张开；同时需要明确USD world到运控原点的转换。现已通过通用export配置修复，50轮数据通过重新导出与核验；详见[W2导出质检](archive/w2/collection/W2_SDG_EXPORT_QA_20261206.md)。旧错误QA集不可训练，不能因采集成功就跳过动作语义验收。
 
+**带力反馈的夹爪要按抓取阶段验收。** W2 抓住方块时，限力后的关节目标约为 23.17 mm，按最近端点会被误判成张开。接力任务使用[导出配置中的 `open_tolerance`](sdg/SDG_EXPORT_CONTRACT.md#接触后限力的二值夹爪)。对照 `session.json` 的左右提起、交接和最终释放帧检查动作标签。`export-check` 通过只能说明数据可读且基础统计正常。切换配置后用新批次复测，历史快照仍按采集时的配置解释。
+
 当前 `export-check` 支持 `--video-backend pyav`，默认也为 PyAV，与参考训练一致。本机默认 TorchCodec 曾因与 Torch 的二进制不兼容导致检查失败；这不代表视频文件损坏。
 
 **交互操作**：数据工具 → export → 选择“一轮”或“当前批次全部会话” → 选择 action 语义 → 确认批次 lerobot 下的输出目录。G1D 当前基准选 ee_absolute_gripper，不沿用列表默认的 absolute。不要开启覆盖来复用训练基准目录。整批导出依然要检查实际候选，不替代人工质量筛选。

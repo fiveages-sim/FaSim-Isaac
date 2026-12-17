@@ -20,6 +20,37 @@ def test_explicit_endpoints_ignore_start_and_range(seq,expected):
     assert np.array_equal(out,np.array([expected,expected]).T)
 
 
+def test_binary_soft_stop_holds_are_closed_even_without_a_zero_sample():
+    cfg = contract()
+    left, right = cfg['grippers'].values()
+    left.update(position_at_one=.038372, open_tolerance=.0001)
+    right.update(position_at_zero=.038372, position_at_one=0., open_tolerance=.0001)
+    seq = np.array([.038372, .023163, .023172, 0., .023174, .038371])
+    commands = np.column_stack((seq, .038372 - seq))
+    labels = c.gripper_switches(['left_custom', 'right_custom'], commands, len(seq),
+                                c.validate(cfg)['grippers'])
+    assert labels == [[v, v] for v in [1, 0, 0, 0, 0, 1]]
+    # Previously frozen contracts retain nearest-endpoint behavior.
+    del left['open_tolerance']
+    assert c.gripper_switches(['left_custom', 'right_custom'], commands, 2,
+                              c.validate(cfg)['grippers'])[1] == [1, 0]
+
+
+@pytest.mark.parametrize('tol', [0, -1, .02, float('nan'), float('inf'), True, '0.001'])
+def test_invalid_open_tolerance(tol):
+    cfg = contract()
+    cfg['grippers']['left']['open_tolerance'] = tol
+    with pytest.raises(ValueError, match='open_tolerance'):
+        c.validate(cfg)
+
+
+def test_idle_must_not_overlap_open_range():
+    cfg = contract()
+    cfg['grippers']['left'].update(open_tolerance=.002, idle_position=.038, idle_tolerance=.001)
+    with pytest.raises(ValueError, match='overlap'):
+        c.validate(cfg)
+
+
 def test_reverse_endpoints_and_explicit_idle():
     cfg=contract()['grippers']
     for g in cfg.values():g.update(position_at_zero=.04,position_at_one=-.02,idle_position=0,idle_tolerance=.001)

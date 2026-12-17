@@ -160,15 +160,18 @@ export:
   quaternions:
     mode: continuous
     initial: largest_component_positive
+  # Binary requests. Force-limited holds (~23 mm) are still closed commands.
   grippers:
     left:
       joint: left_gripper_joint
       position_at_zero: 0.0
       position_at_one: 0.038372
+      open_tolerance: 0.0001
     right:
       joint: right_gripper_joint
       position_at_zero: 0.0
       position_at_one: 0.038372
+      open_tolerance: 0.0001
   pose_frame:
     source: usd_world
     target: world
