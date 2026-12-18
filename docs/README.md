@@ -6,6 +6,8 @@
 
 | 目标 | 维护中的说明 |
 |---|---|
+| 新项目目录、编排与 P0/P1/P2 验证 | [项目编排 Skill](../.agents/skills/fasim-project-motion-generation/SKILL.md) |
+| Judge 版本、阶段报告与 SDG 工作区限制 | [工具版本](SDG_HANDBOOK.md#23-lerobot_ros2-编排环境) · [编排交接](SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程) |
 | 安装插件、启动 PhysX、验证内置运控 | [手册第 1 至 5 节](SDG_HANDBOOK.md) |
 | 选择任务、批次、相机与录制参数 | [交互菜单](sdg/SDG_INTERACTIVE_BATCHES.md) · [SDG 接口](../exts/fasim.replicator.sdg/README.md) |
 | 配置抓取区域、白框位置和可复现布局 | [随机化 v2](sdg/SDG_RANDOMIZATION_V2.md) |

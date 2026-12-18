@@ -17,71 +17,24 @@
 | 采集目标 | 相机、分辨率、仿真采样频率、随机化、成功条件、保存根/批次 | 给出候选默认值并标明来源；成功判据不适用就先人工验收 |
 | 修改范围 | 新建/修改哪几个配置与项目文件；已有他人改动 | 保留既有工作，默认不改 Python/C++、公共技能、controller 或模型 |
 
-已有共享 profile 时扩展项目 overlay；没有 profile 时可新增共享 `robot.yaml` 配置及任务目录。缺少接口能力、固定 TCP 旋转的 SDG 表达或通用任务成功检测时，交付缺口及已完成配置，等待单独开发授权。不要伪造字段让 YAML“看起来配好了”。
+## 2. 接收项目编排配置
 
-## 2. 查找可复用的编排能力
+项目结构、动作技能、WBC 和验证命令统一查[项目编排 Skill](../../fasim-project-motion-generation/SKILL.md)。新建项目按其第 1 节组织。已有项目先核对实际布局，按[手册第 7 节](../../../../docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)判断 SDG 可用入口。缺少技能、TCP 表达或通用成功检测时，交付现有配置与缺口，不伪造字段。
 
-这里有两种“技能”：本接入 skill 指导智能体工作；`single_arm.pick` 等是 motion-generation 执行的注册动作。不要混为一谈。
+## 3. 核对编排与采集对应关系
 
-1. 先读本仓库 `.agents/skills/fasim-project-motion-generation/SKILL.md`（项目级 `motion-generation` 编排、P0/P1/P2 `motion-preflight` / `motion-verify` 闭环验证与多机型避坑指南），同时检查目标 lerobot 仓库及 composer 的 `.agents/skills` 中是否有补充 skill；存在则读取其 SKILL.md，服从本次配置范围。
-2. 以 `<lerobot>/submodules/robot_action_composer/docs/ROBOT_CONFIG.md`、`TASK_CONFIG_YAML.md`、`SKILLS_REFERENCE.md` 为配置依据；内部运控与启动覆盖另读 `ROS2_STACK.md`。若文档与注册函数不一致，只读检查实现，报告差异。
-3. 检查共享 `<lerobot>/examples/IsaacSim/robots/.../robot.yaml`。W2 已有 `FiveAges_W2` / `key: fiveages_w2`，但其中可能包含别的手型、外部启动和本机绝对路径，不能整份照搬或全局修改。
-4. 按任务选现有动作，例如 HOME、小位移、开合夹爪、pick、place/insert、撤手。先串行分解可观测动作，确认各步后再考虑并行。WBC 的解耦/耦合、腰头和底盘锁定须核对当前 interface 的实际能力及参数；不要照抄 G1 分体模式，也不要只发未确认的 FSM 数值。
+| 编排提供 | SDG 核对 |
+|---|---|
+| 项目根、机器人 `key`、`task_key`、场景和任务链 | 分清编排和采集任务键，确认选中同一个 USD、同一组变体和同一个物理机器人 |
+| 动态基座、任务目标和控制器 TCP | 对齐 `base_prim`、`ee_links` 和 planning URDF。查明四元数顺序，SDG NPZ 用 wxyz |
+| 操作物体、局部抓取点、放置参考及其坐标系 | 对齐实际 prim，区分活动刚体和回合内不动的视觉参考，随机化后复核 |
+| 各动作块、Judge 规则和报告 | 标明要留存的动作阶段与 `done_when` 能覆盖的成功条件。HOME 和失败收尾归编排负责 |
 
-## 3. 创建项目任务包
+## 4. 验证项目和启动链路
 
-单机器人项目可直接让 project 根成为 workspace（已有 `env/`）。多机器人共享环境时采用 Sinopec 的独立工作区：
+新项目按项目编排 Skill 第 5.1 节先做 P0/P1，再在隔离仿真做 P2。检查逐段 `report.json` 的 `checks`，尤其是同名技能重复触发或没有命中的规则。按[联合验收](integration.md)另做 A（资产与控制权）及 B（编排执行和 SDG 启动），分别记录结论。预检不支持的布局可单测编排，SDG 一键启动保持待适配。
 
-```text
-<project>/
-  env/<model>/room.usda
-  motion/<model>/
-    robot.yaml
-    env -> ../../env/<model>
-    task_configs/
-      home_only.yaml
-      <task>.yaml
-      .meta/
-        ros2_stack.yaml
-        objects/<object>.yaml
-```
-
-两种布局都是现有 loader 支持的结构，不额外嵌套同名 task_configs。隐藏 `.meta` 必须随项目交付；任务 YAML 只放叶子目录，`task_key` 在该机器人工作区内唯一。
-
-项目 `robot.yaml` 使用 `extends: <实际共享robot_key>` 和 `robots_root: ${LEROBOT_ROOT}/examples/IsaacSim/robots`；extends 不允许顺便改 key。填真实 `default_env_scene`、动态 `base_link_entity_path`、目标/命令 frame 或 `ee_tip`，不要把 articulation 根当成动态基座。
-
-内部控制器已由资产启动时，项目 `ros2_stack.motion.required: false`；无导航需求时 navigation 也为 false，同时检查任务叶子的 `.meta/ros2_stack.yaml`，防止它重新启用外部栈。场景路径用相对引用，本机 workspace/venv 路径保存在本机覆盖，不写死开发者 home。相对链接需在同事电脑保留。
-
-任务包需要明确：
-
-- `task_key/default_scene/scene_presets/runtime_defaults/task_queue`，按 schema 写；scene 名称取自新任务，不能固定为历史 lift/default。
-- `.meta/objects`（或单任务内联 objects）：动态物体 prim、grasp frame、局部偏移、目标孔/放置点。`/get_entity_state` 读动态姿态，`/get_prim_attribute` 读局部属性，两者不可混用。
-- 每段的 motion frame 与 TCP 语义。编排四元数按文档通常为 xyzw；SDG NPZ 为 wxyz，不直接搬数组。
-- 归位必须由编排文件定义；SDG 不因任务判定插入 home_only。预期的任务失败要在编排内完成剩余动作与收尾，连接或 TF 故障另行报告。
-- 夹爪、双臂独立/耦合、底盘及身体状态的前置条件和收尾。用现有技能表达，不新增注册代码。
-
-## 4. 静态检查，然后运行 A/B
-
-使用已配置的编排 Python，在 source 正确 ROS workspace 后只加载配置：
-
-```bash
-# 将路径改为新建的 workspace；此检查不连接或控制机器人。
-export TASK_WORKSPACE="/path/to/project/motion/model"
-python - <<'PY'
-import os
-from pathlib import Path
-from robot_action_composer.discovery.registry_loader import load_motion_entries
-entries = load_motion_entries(Path(os.environ['TASK_WORKSPACE']))
-assert entries, '未发现机器人任务包'
-print('配置加载成功:', list(entries))
-PY
-```
-
-加载成功不检查所有运行期技能参数。还需按任务实际使用的名称调用 registry.get_skill（handbook 第 7 节），核对有效 scene、所有 prim、共享 profile、隐藏覆盖与符号链接；不运行没有证实存在的 `motion-generation --dry-run` 等选项。
-
-A：按 [integration.md](integration.md) 验收资产/运控。B：在恢复初态的场景里，先 HOME/夹爪/小移动，接着单步抓取，再跑完整任务。仿真有其他目标发送器时先停止竞争源；双足按专章由 runner 启动。保留首条异常和状态，不以调大超时/放宽精度绕过错误。
-
-使用 grasp 子 frame 或 ee_tip 前，按[手册第 3 节](../../../../docs/SDG_HANDBOOK.md)逐项确认四个 Prim 服务只有一个提供者，并试读实际属性。`fasim.ros2.nodes` 0.1.3 默认提供进程级服务。新场景复用它，旧场景先核对 payload 和项目层。W2 已移除额外节点，Sinopec 单机 G1/G1D 在项目层断开继承节点的 `inputs:execIn`。G1D 仅设 `active = false` 曾在 Play 后仍暴露重复服务，须用实际 ROS 图验收。
+使用抓取子 frame 或 `ee_tip` 前，按[手册第 3 节](../../../../docs/SDG_HANDBOOK.md)确认四个 Prim 服务各只有一个提供者，并试读实际属性。`fasim.ros2.nodes` 0.1.3 默认提供进程级服务。旧场景先核对 payload 和项目层。在 `be51947` 中，W2 已移除额外节点，Sinopec 单机 G1/G1D 在项目层断开继承节点的 `inputs:execIn`。G1D 仅设 `active = false` 曾在 Play 后仍暴露重复服务，须用实际 ROS 图验收。
 
 关节根和末端关节可能分属不同子树。若主动夹爪被识别为空，按[手册第 13.2 节](../../../../docs/SDG_HANDBOOK.md#132-资产与控制权)核对变体宿主、末端扫描范围、生成的硬件接口和关节反馈。扫描不得跨越其他机器人，保持 articulation 根与控制器的目标路径一致。
 
@@ -106,23 +59,14 @@ Approach 残差大时，先对齐编排日志、`/fsm_state` 和控制器安全�
 - `HOME_JOINT_OFF` 可通过现有 mode skill 关闭向 HOME 的软回拉；它与 FSM HOME 是两件事。模式在进入 OCS2 后确认。HOME 状态确认不代表插值完成；预设 HOME 未必避开本项目的桌面和道具。当前 WBC 每次进入 HOME 先选 home_1，预设只在初始化读取；先核对现有预设的 FK 和过渡路径。可在项目用 `joint.movej_to_config` 分段设置工作腰姿和高位待机，不修改共享 HOME。已有低位接触/失败状态先安全撤离或恢复场景，不能盲目运行初始化路径。
 - 当前 composer 在 `single_arm.place` 后会把解析出的 `object_prim_path` 留在上下文。连续放到不同 `object_key` 时，每个放置块显式写 `object_prim_path: ""`（并可写 `place_position: null`），或明确给本段目标 prim，防止旧路径优先于新 key。检查两条 `[Place] target ...` 日志是否分别命中正确对象，再查最终物体，而不是只验 YAML/退出码。此为现有版本的配置规避，不是公共代码已修复。
 - 回位检查覆盖完整夹爪/pad包络，不能只看TCP或上臂规划碰撞模型。W2同时回位曾出现pad交叉，项目用右臂先回、左臂后回避开；只有确认路径间距才并行动作。
-- 按手型覆盖共享 profile 的 `gripper_action_wait`，结合真实夹持验证。`pose_tol_ori` 在当前 executor 是 `1-|quat dot|`，不是弧度（0.05 约 36.4°）；缩短等待前核对收敛误差、接触和最终落点。阶段超时可能只告警后继续，首次联调应分段或由独立监测中止，不能把超时后的松爪视作成功。
+- 按手型核对项目配置的 `gripper_action_wait`，结合真实夹持验证。`pose_tol_ori` 在当前 executor 是 `1-|quat dot|`，不是弧度（0.05 约 36.4°）；缩短等待前核对收敛误差、接触和最终落点。阶段超时可能只告警后继续，首次联调应分段或由独立监测中止，不能把超时后的松爪视作成功。
 - Isaac 6.2 的 GetEntityState 会构造 experimental RigidPrim，并为缺失的刚体补写 PhysxRigidBodyAPI。W2 实测在 Play 中首次查询 base_link 后出现 shape resync / tensor view invalidated。监测优先订阅现有 joint/EE/odom 话题；需要查询的刚体可在项目层 **Play 前**预写 schema（W2 的 base、双 RG75/gripper_base 和 parcel）。若 clock/FSM 正常但实际关节不动，先查 Kit 日志，不继续调轨迹。离线 USD 的插件未注册时 GetAppliedSchemas 可能不显示 PhysX schema，另查原始 apiSchemas metadata，并以 Kit 实测为准。
 
 ## 5. 注册 SDG，再做 C
 
 创建 `exts/fasim.replicator.sdg/configs/<robot>/robot.yaml` 和 `tasks/<task>.yaml`；若机器人包已存在，只新增任务，避免覆盖其余项目共享参数。逐字段核对 articulation/base、DOF、夹爪、动态末端和偏移、planning URDF/TCP、相机、物体、随机化、capture_presets；细节见 [integration.md](integration.md)。
 
-任务绑定示例（这里的路径/key 是占位说明，填写本次发现的值）：
-
-```yaml
-motion:
-  workspace: environment/fa-project-usd/<series>/<project>/motion/<model>
-  robot: <shared_robot_key>
-  task: <motion_task_key>
-```
-
-这些字段是通用任务绑定配置。SDG task_key 和编排 task_key 可以不同，但必须显式绑定；HOME 与任务失败后的动作由编排定义，不再使用旧的 failure_recovery 配置。
+对支持的布局按[手册第 7.3 节](../../../../docs/SDG_HANDBOOK.md#73-绑定到-sdg)填写 `motion`。预检失败时保留首条异常，先区分工作区发现、ROS 消息来源和运行环境问题，不在项目根增加兼容用的第二份机器人配置。
 
 **成功检测边界**：默认 done_when 保留原竖直插管几何判据；有序提起/放置/释放可选 `type: placement_sequence`，先读仓库 `docs/sdg/SDG_PLACEMENT_COMPLETION.md`。逐任务定义参考、容差、连续帧与实际夹爪/工具字段，录制随机化后的静态目标。中间阶段按顺序锁存，最终只看末尾连续帧；用“缺中间阶段、夹持悬空、最终掉落、缺字段”等负例验证。它不是任意抓放/开门的表达式引擎；超出能力时先报告缺口，不配置假 rack 或把进程退出0当成功。
 
@@ -139,7 +83,7 @@ motion:
 
 W2 桌面接力案例及当前边界见 [W2 接入记录](../../../../docs/archive/w2/collection/W2_SDG_ONBOARDING_20261204.md)。注意 USD 的 Chassis/Pad 选择与 description xacro 默认值分别核对；`Pad=type1` 不自动证明运控 TCP 或碰撞包络匹配。项目 HOME 冒烟任务不能冒充完整任务注册到 SDG。
 
-调用 `sdg.sh motion --robot ... --task ... --check` 验证绑定，再通过菜单选择机器人→任务→新建批次，检查显示的 workspace 和输出位置。按 smoke、完整采集项、一轮任务、两轮一键采集（成功检测适用时）、pack/diag 顺序验收。数据位置为 `<data-root>/<robot>/<task>/<batch>/{raw,npz,lerobot}`。FK 使用会话内模型快照；世界系基座反解是标签构造，不是 world 保持控制。
+若启动器支持该布局，调用 `sdg.sh motion --robot ... --task ... --check` 验证绑定，通过后在菜单中选择机器人→任务→新建批次，检查显示的 workspace 和输出位置。按 smoke、完整采集项、一轮任务、两轮一键采集（成功检测适用时）、pack/diag 顺序验收。数据位置为 `<data-root>/<robot>/<task>/<batch>/{raw,npz,lerobot}`。FK 使用会话内模型快照；世界系基座反解是标签构造，不是 world 保持控制。
 
 ## 6. 为新对话留下交付状态
 
@@ -148,7 +92,7 @@ W2 桌面接力案例及当前边界见 [W2 接入记录](../../../../docs/archi
 - 目标/机器人/手型、场景入口、repo 分支与 SHA、实际使用的 profile/description/info。
 - 新增文件、SDG robot/task 与 workspace/motion task 的映射；场景重载或编译要求。
 - frame/TCP/夹爪/底盘控制约定；相机与采集 preset；成功检测适用性。
-- A/B/C 哪些实测通过、哪些只是静态检查；样本批次及每轮结果；尚未解决的缺口。
+- 编排工具版本、P0/P1/P2 与逐段 Judge 报告位置。A/B/C 哪些实测通过、哪些只是静态检查；样本批次及每轮结果；尚未解决的缺口。
 - 下一条可执行命令或菜单路径、需要的初态。没有继续做的训练/推理不写成已通过。
 
 最后检查项目引用和 YAML 中是否混入开发者绝对路径、别的机器人 prim、旧的 task_key、缓存 URDF 路径或另起 controller 的配置。配置差异应足够让下一位智能体继续工作，不依赖本机 /tmp 文件或旧聊天记录。默认不提交/推送；有明确提交授权再按子仓→父仓记录指针。

@@ -7,7 +7,8 @@ FaSim-Isaac 将机器人与场景 USD、Isaac 内置 ROS 2 运控和 SDG 数据�
 | 目标 | 从这里开始 |
 |---|---|
 | 新电脑部署、接入已有机器人 | [SDG Handbook](docs/SDG_HANDBOOK.md) |
-| 让智能体盘点环境或接入新项目 | [fasim-sdg-onboarding](.agents/skills/fasim-sdg-onboarding/SKILL.md) |
+| 新项目目录、动作编排、Judge 与分阶段验证 | [项目编排 Skill](.agents/skills/fasim-project-motion-generation/SKILL.md) |
+| 让智能体盘点环境或接入采集任务 | [fasim-sdg-onboarding](.agents/skills/fasim-sdg-onboarding/SKILL.md) |
 | 配置随机化、成功判据、导出与回放 | [文档目录](docs/README.md) · [扩展接口](exts/fasim.replicator.sdg/README.md) |
 | 排查旧版本问题 | [历史记录与替代关系](docs/archive/README.md) |
 
@@ -26,6 +27,8 @@ SDG 支持按机器人、任务和批次管理数据，一键启动项目编排�
 
 ### 运行第一轮
 
+以下示例沿用现有 G1、G1D、W2 工作区。自包含新项目先按[手册第 7 节](docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)单独验证编排。当前 SDG 一键启动预检还不识别 `env/<Brand>/robot.yaml`。
+
 1. 在 FaSim 根目录执行 `./run.sh --physics newton --kit-profile newton-physx`。启动完成后**先切换并确认实际引擎为 PhysX，再打开项目 room.usda**。每次重启重复此顺序。
 2. G1D 和 W2 直接 Play。双足 G1 按手册第 13 节让站立策略触发 Play。`ROS=fiveages` 已启动内部控制器时，避免为同一机器人再启动外部控制器。
 3. 另开终端回到仓库根目录，执行以下命令。`motion --check` 验证任务映射和编排接口导入，不发送动作。
@@ -43,13 +46,13 @@ SDG=./exts/fasim.replicator.sdg/scripts/sdg.sh
 
 ### 1. 新机克隆与 SDG 资产初始化
 
-两个父仓均用 `main`。下列命令适用于新电脑，已有仓库先查看 `git status -sb` 和本机配置。仅安装 Isaac 插件时只需 FaSim 仓库和上面的插件安装命令。
+本分支搭配 lerobot_ros2 `feature/judge` 开发新项目。完整验证工具见[编排版本对照](docs/SDG_HANDBOOK.md#23-lerobot_ros2-编排环境)。下列命令适用于新电脑，已有仓库先查看 `git status -sb` 和本机配置。仅安装 Isaac 插件时只需 FaSim 仓库和上面的插件安装命令。
 
 ```bash
 cd ~
 git lfs install
-git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/FaSim-Isaac.git
-git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
+git clone --branch feature/consolidate-skills --no-recurse-submodules git@github.com:fiveages-sim/FaSim-Isaac.git
+git clone --branch feature/judge --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
 cd ~/FaSim-Isaac
 git submodule update --init --checkout -- robots environment/fiveages_env environment/fa-project-usd
 git submodule status -- robots environment/fiveages_env environment/fa-project-usd

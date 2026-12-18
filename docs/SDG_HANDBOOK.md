@@ -1,10 +1,12 @@
 # SDG 数据平台部署与交接手册
 
-**维护基线 2026-12-17** · [文档目录](README.md) · [接入 Skill](../.agents/skills/fasim-sdg-onboarding/SKILL.md) · [合入主线前的回归记录](archive/SDG_REGRESSION_20261217.md)
+**维护基线 2026-12-18** · [文档目录](README.md) · [接入 Skill](../.agents/skills/fasim-sdg-onboarding/SKILL.md) · [合入主线前的回归记录](archive/SDG_REGRESSION_20261217.md)
 
 首次部署按第 1、2 节准备资产、Isaac 和编排环境。已有环境先做第 0 节盘点。只验证现成任务时，跳过新机型配置，依次做第 5、8、9 节。双足 G1 在第一次 Play 前先读第 13 节。
 
-| 任务 | 当前可复现的检查 | 仍需单独验收 |
+以下为已有环境的验证记录。新项目先读第 7 节，确认当前编排版本和 SDG 工作区支持范围。
+
+| 任务 | 已有验证记录 | 仍需单独验收 |
 |---|---|---|
 | G1D 试管 | 内置运控、编排、随机化采集。已有 ACT 闭环历史记录 | 更新模型、相机或控制器后的策略表现 |
 | G1 试管 | 独立站立策略、上肢编排、随机化采集 | 站立扰动下的重复成功率、策略闭环 |
@@ -25,7 +27,7 @@
 | 新对话通过 skill 接入已有新场景 | 0.1，按配置工作流推进 |
 | 新机器人资产、description、内部运控 | 3—5 |
 | 注册 SDG 任务、选择机器人／任务／批次 | 6 |
-| 项目级编排配置与一键启动 | 7—8 |
+| 项目编排、Judge 验证与 SDG 一键启动限制 | 7—8 |
 | 手动采集、一键采集、随机化、质检和回放 | 9 |
 | 批量处理、删除 run／批次 | 9.4 |
 | 导出与检查 LeRobot 数据 | 10 |
@@ -60,25 +62,23 @@ python3 .agents/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 
 ### 0.1 在新对话中接入自己的任务场景
 
-Cursor 中调用 `.agents/skills/fasim-sdg-onboarding/SKILL.md`；其他智能体也可以直接读取该文件。不要求带入旧聊天记录。可使用下面的任务描述，填写已知信息，未知项交给 skill 先检查：
+从[项目编排 Skill](../.agents/skills/fasim-project-motion-generation/SKILL.md)进入场景、机器人配置、动作和验证流程。从[SDG 接入 Skill](../.agents/skills/fasim-sdg-onboarding/SKILL.md)进入采集配置、随机化、成功判定和数据质检。可以把下面这段话交给智能体。
 
-> 使用 fasim-sdg-onboarding。已有场景在 `<project>/env/<model>/room.usda`，机器人是 W2（说明实际手型），运控使用 `<workspace>`。目标是让机器人完成 `<任务步骤与成功条件>`，并通过 SDG 菜单采两轮。先只读问诊，判断缺哪些配置；复用现有全身运控与编排技能，在 project 内创建任务包并接入 SDG。只做配置接入，不修改公共源码。交付项目内的接入状态记录和下一步菜单操作。
+> 已有场景在 `<project>`，机器人为 `<机型及手型>`，运控使用 `<workspace>`。任务为 `<动作顺序、底盘权限和成功条件>`。先只读检查版本、场景、控制权、TCP、相机和物体。按项目编排规范复用已有动作，核对 Judge 各阶段，再按 SDG 工作流注册采集配置。只改项目配置。分别报告独立编排、一键启动和数据验收的结果及缺口。
 
-智能体应先核对版本、场景、控制权、frame/TCP、相机与物体，再补问任务意图和底盘是否参与；不应直接重装环境或复制 G1 的数值。具体目录、已有编排技能的发现、静态加载与分层验收见 [新项目配置工作流](../.agents/skills/fasim-sdg-onboarding/references/new-project.md)。项目内 `SDG_ONBOARDING.md` 保存配置映射、通过项和未完成项，下一次对话据此继续。
-
-接入能否完全靠配置取决于当前能力。普通既有技能组合可以；当前 done_when 支持原插管几何检测及 opt-in placement_sequence 顺序放置检测。其他任务可先做手动采集/编排和人工验收，不能伪装成已具备自动成功检测，也不为完成接入擅自改平台代码。
+按[新项目接入清单](../.agents/skills/fasim-sdg-onboarding/references/new-project.md)在项目内记录 `SDG_ONBOARDING.md`。已有任务按实际布局验收，不随文档更新迁移资产。
 
 ## 1. 拉取仓库并核对分支
 
 ### 1.1 新电脑拉取
 
-**FaSim-Isaac 和 lerobot_ros2 两个父仓均使用 `main`。资产按 FaSim 提交中记录的子模块版本检出。** 准备 Git、Git LFS、SSH 密钥和所需私有仓库的读取权限。以下命令用于空目录，已有工作区先按第 0 节检查本地改动。
+本手册对应 FaSim-Isaac `feature/consolidate-skills`。新项目按 lerobot_ros2 `feature/judge` 准备编排环境，完整验证工具还需核对第 2.3 节。复现原有 `main` 的采集记录时沿用该版本手册和配套提交。 准备 Git、Git LFS、SSH 密钥和所需私有仓库的读取权限。以下命令用于空目录，已有工作区先按第 0 节检查本地改动。
 
 ```bash
 cd ~
 git lfs install
-git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/FaSim-Isaac.git
-git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
+git clone --branch feature/consolidate-skills --no-recurse-submodules git@github.com:fiveages-sim/FaSim-Isaac.git
+git clone --branch feature/judge --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
 ```
 
 运控和公共库是独立仓库。新机缺少时，在同一层目录准备它们。G1 另按第 13 节准备站立策略。
@@ -106,20 +106,22 @@ git -C robots submodule update --init --checkout -- humanoid/FiveAges/Gen2
 git -C robots submodule status -- humanoid/FiveAges/Gen2
 ```
 
-2026-12-17 合入主线时，FaSim 为 `5cdb2a2`，lerobot_ros2 为 `865a113`。下表用于复核这次交付。后续主线若更新指针，以实际部署的父仓提交为准。
+复现前先区分父仓记录的版本与本地实际检出的版本。以下是 2026-12-18 的对照，部署以目标提交的 `git ls-tree` 输出为准。
 
-| 资产路径 | 本次提交 | 上一级仓库 |
+| 资产 | 父仓 `c3e0cb7` 逐级锁定 | 本地三机型适配环境 |
 |---|---|---|
-| `robots` | `389935a` | FaSim-Isaac |
-| `environment/fiveages_env` | `8f2291a` | FaSim-Isaac |
-| `environment/fa-project-usd` | `0fde8fa` | FaSim-Isaac |
-| `robots/humanoid/FiveAges/Gen2` | `bad48ce` | robots |
+| `robots` | `bc3226b` | `a3d9b09` |
+| `environment/fiveages_env` | `8f2291a` | `8f2291a` |
+| `environment/fa-project-usd` | `df9776a` | `be51947` |
+| `robots/humanoid/FiveAges/Gen2` | `bad48ce` | `f6dff03` |
+
+例如 `df9776a` 的 Siemens 叶片项目仍在根目录存放 `robot.yaml`，`be51947` 已按机型拆分，并包含三机型 Prim 服务修复。只更新 FaSim 父仓不能保证带入这些变化。缺失时核对交付方指定的资产提交，按第 3 节复查实际服务提供者。
 
 `git submodule status` 输出的首字符应为空格。`+` 表示提交不一致，`-` 表示未初始化，`U` 表示冲突。只核对所需资产，其他私有模块可保持未初始化。子模块处于 detached HEAD 属正常情况。对已有工作区，另外用 `git status -sb` 检查父仓和相关子模块内的未提交改动，再决定是否更新。
 
 **复现时跳过 FaSim 的 `./init.sh` 菜单 1、2 及 `--update`，不用 `git submodule update --remote`。** 这些操作可能跟踪分支最新提交。插件安装直接用第 2.1 节的 `--install-sdg`。lerobot_ros2 的编排子模块由第 2.3 节的 `all-motion` 初始化。
 
-若报 `not our ref`，核对仓库权限和远端是否提供所需提交，不要改检出资产主线。若启用了跳过 LFS 下载，在涉及的子模块目录执行 `git lfs pull`。验收时记录 SHA、检查资产内容及场景引用，确认项目 `env/<型号>/room.usda` 和 `motion/<型号>/robot.yaml` 均存在。
+若报 `not our ref`，核对仓库权限和远端是否提供所需提交，不要改检出资产主线。若启用了跳过 LFS 下载，在涉及的子模块目录执行 `git lfs pull`。验收时记录 SHA、检查资产内容及场景引用，按第 7 节核对对应布局的场景、机器人和任务。
 
 ## 2. 初始环境配置
 
@@ -241,7 +243,30 @@ python -c 'import numpy,rclpy,ros2_robot_interface,robot_action_composer; print(
 motion-generation --help
 ```
 
-`all-motion` 按 lerobot_ros2 的提交初始化接口和编排子模块。本次分别为 `a58d27a`、`b4d9481`。部署时跳过 `update-submodules`，该命令会跟踪子模块主线。`ros2-workspace` 询问是否同时给两个后端写入挂钩时，使用默认的 `N` 即可。
+`all-motion` 初始化父仓锁定的子模块。`ros2-workspace` 询问是否给两个后端写入挂钩时使用默认的 `N`。复现时跳过 `update-submodules`。
+
+**Judge 版本核对**（2026-12-18）。在 lerobot_ros2 根目录比较 `git ls-tree HEAD submodules/robot_action_composer` 和 `git -C submodules/robot_action_composer rev-parse HEAD`。还要检查当前虚拟环境实际安装的入口。
+
+| 来源 | composer | 可验证的范围 |
+|---|---|---|
+| 原有采集环境，lerobot_ros2 `main` 的 `1138785` | `b4d9481` | 第 8 节的存量编排与 SDG 接口预检 |
+| lerobot_ros2 `feature/judge` 的 `6891635` | `d548dd7` | 能解析队列 Judge，独立加载项目仍需外部 `robots_root`，未注册下列两个验证命令 |
+| composer 自身 `feature/judge`（比上行多 4 个提交） | `224f436` | 支持自包含项目，以及 `motion-preflight`、`motion-verify` 和滑移检查 |
+
+已有工作区通过验收时保留原版本。新建自包含项目或使用第 7 节验证工具时，优先使用已包含这些能力的配套提交。若仍锁在 `d548dd7`，可在**单独的新克隆**完成上面的安装后，按以下方式复现工具版本。不要在已有采集环境切换子模块。
+
+```bash
+# 在独立的 lerobot_ros2 克隆根目录，已激活其 .venv
+git -C submodules/robot_action_composer fetch origin feature/judge
+git -C submodules/robot_action_composer switch --detach 224f4364302b5377ad8234d7cb811693d882cc92
+bash init.sh install
+git submodule status -- submodules/robot_action_composer
+command -v motion-generation motion-preflight motion-verify
+motion-preflight --help
+motion-verify --help
+```
+
+此时 `+` 表示有意偏离父仓锁定版本，记录实际 SHA，避免提交该指针或再次执行 `all-motion` 覆盖它。命令可用只证明入口已安装，离线求解还要核对 USD、planning URDF 和控制器配置。
 
 已有 uv 环境执行 `./init.sh env` 刷新已配置的工作空间，重新激活后用 `./init.sh doctor` 检查 `WbcCurrentState` 来源。检查 `.fa-env.local.toml` 是否覆盖了 `.fa-env.toml` 的 workspace；本机曾出现 local 指向 `fa_w2_ws` 而本任务使用 `ros2_ws`，所以仅检查默认配置不够。
 
@@ -259,7 +284,7 @@ motion-generation --help
 FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/env/G1D/room.usda
 ```
 
-新机器人复制完整 env 结构后替换机器人引用，保留相对 payload 关系。检查桌子、两只架子、试管和机器人都正常加载。基准 `/PhysicsScene` 为 200 Hz。
+检查桌子、两只架子、试管和机器人都正常加载。此场景的 `/PhysicsScene` 为 200 Hz。新项目按第 7.1 节选择场景入口，复用资产时保留相对 payload 关系。
 
 在机器人根依次核对 Physics、Robot、左右末端、传感器、ROS 变体。基准使用 `ROS=fiveages`、两侧 `EE=dex1`；相机和传感器相关变体必须让三路 Camera prim 实际出现。ROS 相机发布用 `Camera=enable`，SDG 采图本身按 camera prim 读取。不要在 Play 中切换会重建 articulation 的变体。
 
@@ -456,37 +481,47 @@ cd ~/FaSim-Isaac
 
 ## 7. motion-generation 接入：接口、物体和流程
 
-共享机器人接口和推理相机 profile 保留在 `lerobot_ros2/examples/IsaacSim/robots/Unitree/G1{D}/`。Sinopec 任务随仿真项目管理，工作区分别为：
+### 7.1 新项目与存量任务
 
-- `FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1`
-- `FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D`
+[项目编排 Skill](../.agents/skills/fasim-project-motion-generation/SKILL.md)维护项目目录、技能选择、WBC 坐标和模式、导航及 P0/P1/P2 验证方法。本节负责从编排交付物映射到 SDG。先核对当前项目的实际文件，再选择入口。
 
-各工作区包含 `robot.yaml`（extends 共享 profile）、`task_configs/{pick_tube_full,home_only}.yaml` 和隐藏的 `task_configs/.meta/`。`env` 是指向 `../../env/G1` 或 `../../env/G1D` 的相对符号链接，引用现有场景，不复制 USD。用 Git 拉取保留链接；手动拷贝时也应保留。
+| 项目类型 | composer 工作区与机器人来源 | SDG 一键编排和一键采集 |
+|---|---|---|
+| 新建自包含项目 | 项目根目录，`env/<Brand>/robot.yaml` 的 `key` 决定机器人 | 当前启动预检尚不支持，先独立验证 |
+| 已有 G1、G1D、W2 参考任务 | 项目下的 `motion/<型号>/`，根 `robot.yaml` 通过 `extends` 复用旧接口 | 使用已有映射，按第 8 节预检 |
 
-设置 `LEROBOT_ROOT` 为实际 lerobot_ros2 仓库路径；项目的 `robots_root` 从它定位共享接口。SDG 启动会自动按 `LEROBOT_ROS2_DIR`/`--repo` 导出的实际仓库设置它。新增任务修改项目 YAML，不在 lerobot 中维护第二份任务副本。
+新项目用 `env/<Brand>/default.usda` 和同目录的机器人配置，`default_env_scene` 相对项目根解析。根据配置内的 `key` 查 `task_configs/<robot_key>/*.yaml`，根据文件内的 `task_key` 选任务，物体及抓取点共用 `task_configs/.meta/objects/`。例如 `be51947` 的 Siemens 叶片项目中，`Anigon` 对应 `fiveages_w2`，任务之一是 `transfer_blade`。目录名、机器人键和任务键分别核实。新项目不依赖 `lerobot_ros2/examples`，不复制旧工作区或增加 `extends` 来绕过预检。
 
-`robot.yaml` 核对机器人 key、动态基座路径、接口 preset、目标／命令 frame 和 ROS 栈。`ee_target_frame` 是任务描述的目标帧，`ee_command_frame` 是运控跟踪的 TCP，两者通过 TF 转换。两套 frame 不能直接当成同一个。
+接入前核对 `ee_target_frame`（任务目标）到 `ee_command_frame`（控制器 TCP）的 TF 和动态基座。Isaac 内部运控已启动时，检查 `ros2_stack.motion.required: false` 和任务层覆盖，避免重复启动。无导航需求时关闭对应外部栈。HOME 和正常收尾由编排负责，SDG 不代为归位。
 
-使用 Isaac 内部运控时，`ros2_stack.motion.required` 和 navigation 的对应开关保持 `false`。G1D 文件里停用的外部启动配置仍可能写 `hardware: isaac`；这不改变内部节点使用 `isaac_sim` 的事实。
+### 7.2 独立验证编排与 Judge
 
-任务 YAML 填写物体 prim、抓取点、任务队列和技能参数。先跑 HOME、开合爪和单臂小移动，再加入 pick、交接、insert 和归位。动态物体通过仿真服务查询；静态抓取点也需要正确的 prim 属性和坐标换算。
+先核对第 2.3 节的版本和入口。以下命令在**新版 Siemens 项目根目录**、已激活编排环境时运行。其他任务替换机器人和任务键。先离线检查，再用独立仿真实例做多次物理试验。示例域号应与其他实验隔离，确认没有占用当前采集会话。
 
 ```bash
-cd ~/lerobot_ros2
-source .venv/bin/activate
-source ~/ros2_ws/install/setup.bash
-check-isaac-pose /World/room/scene/test_tube
-python - <<'PY'
-import robot_action_composer.task_runtime.skills
-from robot_action_composer.task_runtime.registry import get_skill
-for name in ['robot.fsm_command', 'single_arm.pick', 'single_arm.insert']:
-    print(name, get_skill(name))
-PY
+motion-preflight --workspace "$PWD" --robot fiveages_w2 --task-key transfer_blade --emit-states
+# 离线检查通过后另行运行。此命令会启动仿真并执行动作。
+ROS_DOMAIN_ID=42 motion-verify --workspace "$PWD" --robot fiveages_w2 --task-key transfer_blade \
+  --trials 3 --sim isaac-headless --no-keep-sim --timeout 600
 ```
 
-已有技能优先由 YAML 组合。配置接入过程中若缺少能力，先报告缺口；新增函数、注册与导入属于另行授权的开发。详细字段看 composer 的 `docs/ROBOT_CONFIG.md`、`TASK_CONFIG_YAML.md`、`SKILLS_REFERENCE.md`。
+P0/P1 检查可达性、碰撞和抓取几何，保存预测状态。P2 用仿真检验动作执行和物体响应。恢复中间状态适合定位失败段，整条任务还要从初态复测。详见项目编排 Skill 第 5.1 节。
 
-SDG 与编排是两套配置。SDG 的任务 YAML 用 `motion` 段显式指定项目，workspace 相对 FaSim 仓库根解析，也可用绝对路径或已设置的环境变量：
+**队列 Judge** 按任务 YAML 中的 `judge.rules` 和运行时观测执行规则。智能体可据报告定位异常。未配置时默认关闭，配置后默认 `fail_fast: true`，失败可能中止后续动作和 HOME。需要继续采集诊断证据时才评估是否设为 `false`，复测前检查现场。流式执行另看 `stream.judge`。
+
+- `after_block` 可匹配动作块 `id` 或技能名。同一技能出现多次时给每段唯一的 `id`。例如接力任务分开核对右手拿起、中间放置、左手再抓和最终释放。
+- 按观测选择 `grasp`、`held`、`rotation`、`place`，核实参与手臂、被操作物体 `object_key` 及放置参考 `reference_object_key`。例如叶片任务在 `dual_arm.carry` 后检查双臂抓取和至少 0.15 m 的抬升。阈值按本项目物体与抓取几何设定。
+- 保留每次试验各段的 `report.json` 和汇总 `verify_report.json`。逐一核对 `checks` 非空、覆盖预期阶段、结果与物体状态一致。`224f436` 在进程返回 0 且没有报告时也可能汇总为 PASS。缺报告或漏检查的阶段记为未验证。
+
+### 7.3 绑定到 SDG
+
+SDG 在 `exts/fasim.replicator.sdg/configs/<robot_key>/robot.yaml` 配置采集对象，在同目录 `tasks/<sdg_task>.yaml` 注册采集任务。编排在项目内维护。SDG 的 `motion.workspace` 相对 FaSim 仓库根，`motion.robot` 和 `motion.task` 分别取编排机器人键和任务键。SDG 任务键可以不同。
+
+**现有的 [SDG 启动预检](../exts/fasim.replicator.sdg/fasim/replicator/sdg/motion_launch.py)** 要求显式工作区根下有 `env/` 和 `robot.yaml`，且 `extends` 等于编排机器人键。它在整个 `task_configs/` 下跳过 `.meta` 后查找唯一的 `task_key`。新布局即使填入项目根也会报 `project workspace needs robot.yaml and env/`。只改 YAML 或更换 composer 无法消除这一限制。记录待适配项，暂停一键流程。需要验证采集时可在独立编排通过后，按第 9 节先做手动 `capture` 和 `stop`，单独检查数据。
+
+**G1D 存量示例**
+
+SDG 任务 `sinopec_test_tube` 沿用以下绑定。保留其相对 `env` 链接和隐藏的 `.meta`。旧接口通过 `LEROBOT_ROOT` 定位，SDG 启动时按实际编排仓库设置该变量。
 
 ```yaml
 motion:
@@ -495,11 +530,11 @@ motion:
   task: pick_tube_full
 ```
 
-`home_only` 自动恢复复用同一个项目，只切换编排任务，不另找旧目录。未配置 motion 的旧任务仍兼容原搜索和映射规则。
+交付时分别报告编排进程退出码、Judge 阶段检查、SDG 任务结果和数据质量。SDG 不读取 Judge 报告来决定样本成功。试管任务使用插入几何判据，W2 的 [placement_sequence](sdg/SDG_PLACEMENT_COMPLETION.md) 按顺序记录中间放置并确认最终释放。无法表达的成功条件先人工验收，避免把进程正常退出当成自动成功。
 
 ## 8. 联合测试二：SDG 一键启动编排
 
-先保证验收 A 通过。G1D 已 Play，运控 active，无其他编排或推理进程。
+以下示例针对第 7.3 节的存量工作区。先保证验收 A 通过。G1D 已 Play，运控 active，无其他编排或推理进程。`doctor` 和 `motion --check` 通过后再单独执行最后一条运动命令。
 
 ```bash
 cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
@@ -509,7 +544,7 @@ export LEROBOT_ROS2_DIR="$HOME/lerobot_ros2"
 ./scripts/sdg.sh motion --robot unitree_g1d --task sinopec_test_tube --scene default
 ```
 
-`--check` 只检查启动配置，不验证实际动作。SDG 自动附加 `--no-reset --no-ensure-ros2-stack`，保留场景和随机化结果，复用内部运控。启动编排不等于开始采集。
+SDG 自动附加 `--no-reset --no-ensure-ros2-stack`，保留场景和随机化结果，复用内部运控。启动编排不等于开始采集。
 
 一键编排和一键数采的入口会在实际编排环境中检查 `motion-generation` 并导入 ROS 编排接口。在扩展目录可先用 `./scripts/sdg.sh motion --check --robot unitree_g1d --task sinopec_test_tube` 复核。此检查不发动作，也不验证运控是否在线。
 
@@ -606,7 +641,7 @@ SESSION="$HOME/fasim_data/unitree_g1d/sinopec_test_tube/run_XXX"
 
 自动采集由编排文件负责全部动作（含 HOME），SDG 不根据任务成败插入归位、重置场景或停止批次；旧 `motion.failure_recovery` 不再参与自动采集。默认执行指定轮数，任务失败保留原始数据但不自动导出训练集；用户 Ctrl+C 后保存当前轮并退出。基础设施错误默认记录后继续，只有显式 `--stop-on-error` 才提前结束；`--retries` 默认 0。站立 runner 独立持续运行，SDG 不负责启动或退出它。
 
-自动采集强制 `evaluate_on_stop=true`：等待完整编排结束，再用最后连续 N 个采样帧判定几何结果，不锁存中途成功，也不提前停采集。项目内 G1/G1D 插入均配置 `feedback_failure: continue_nominal`，纠偏越界或不收敛后继续剩余计划下探、松爪、回撤及后续 HOME；TF、连接、无效数据等执行故障仍明确报错，不冒充动作已完成。修改 Isaac 进程内采集代码后须重新启动 Isaac 加载新版。
+自动采集强制 `evaluate_on_stop=true`，等待编排结束再给出结果。插管检查末尾连续 N 帧。W2 顺序放置会锁存中间阶段，最终阶段仍要求末尾连续达标。项目内 G1/G1D 插入均配置 `feedback_failure: continue_nominal`，纠偏越界或不收敛后继续剩余计划下探、松爪、回撤及后续 HOME；TF、连接、无效数据等执行故障仍明确报错，不冒充动作已完成。修改 Isaac 进程内采集代码后须重新启动 Isaac 加载新版。
 
 编排异常会返回非零退出码；退出 0 只代表程序完成，不是任务成功标签。历史“全部成功”提示曾误统计保存完成数，本版已分开显示，旧数据本身的失败标记没有因此改变。
 
@@ -747,6 +782,8 @@ W2 使用修正后的 110 回合、102,044 帧训练 ACT 80k，完成 8 个 chec
 检查动作四元数时，除单位范数外还要逐回合、分左右手检查相邻符号连续性。新数据按[导出契约](sdg/SDG_EXPORT_CONTRACT.md)显式配置，已有数据可用 `sdg.sh derive-lerobot` 派生新版本，保留源数据并复核统计量、视频和加载结果。G1/G1D 默认行为保持不变。
 
 ## 12. 在仿真中闭环推理
+
+本节保留原有 G1D 试管工作区的推理操作。以下 examples 路径仅适用于该历史配置。新项目的编排布局与验证见第 7 节。
 
 本节使用正式推理入口。下方 import/topic 检查用于首次部署或排障，日常只需 source ROS、运控工作空间和训练环境，再运行 inference 命令。历史故障与本机调试配置见[归档索引](archive/README.md)。
 

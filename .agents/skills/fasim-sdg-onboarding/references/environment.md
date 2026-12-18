@@ -1,6 +1,6 @@
 # 环境盘点与补齐
 
-新机按[手册第 1、2 节](../../../../docs/SDG_HANDBOOK.md)从两个父仓的 `main` 部署。已有环境先核对实际检出版本和本机配置。
+新机按[手册第 1、2 节](../../../../docs/SDG_HANDBOOK.md)核对 FaSim `feature/consolidate-skills`、编排侧 `feature/judge` 及其锁定的各级子模块。已有环境先核对实际检出版本和本机配置。
 
 - 在 FaSim 根目录对 `robots`、`environment/fiveages_env`、`environment/fa-project-usd` 使用 `git submodule update --init --checkout -- <路径>`。W2 再执行 `git -C robots submodule update --init --checkout -- humanoid/FiveAges/Gen2`。首次安装所需资产的命令和本次提交对照表见手册第 1.2 节。
 - 按上一级仓库记录的提交检查所需子模块。`git submodule status` 的 `+` 表示版本不匹配，`-` 表示未初始化，`U` 表示冲突。detached HEAD 属正常情况。不要为消除 detached HEAD 切到资产主线，或运行 `--remote` 和按分支更新的菜单。
@@ -64,15 +64,7 @@ RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 
 ### lerobot_ros2
 
-新机在 lerobot_ros2 根目录运行。`all-motion` 按父仓记录的提交初始化接口与编排子模块。复现时跳过 `update-submodules`，无需训练、HUG 或灵巧手依赖。
-
-```bash
-bash init.sh set-backend uv
-bash init.sh all-motion
-bash init.sh ros2-workspace
-source .venv/bin/activate
-bash init.sh doctor
-```
+新机按[手册第 2.3 节](../../../../docs/SDG_HANDBOOK.md#23-lerobot_ros2-编排环境)安装。核对父仓、composer 实际 SHA 和当前虚拟环境，`all-motion` 使用父仓锁定版本。复现时跳过 `update-submodules`。父仓锁定的 composer 可能仍要求外部机器人配置。接入自包含项目时先按手册核对能否独立加载，再分别检查 `motion-preflight --help` 和 `motion-verify --help`。若入口缺失，记录缺项，按手册使用独立环境，保留现有采集环境。
 
 已有可用环境时不重复 all-motion。对照本地覆盖核实 workspace；用 `command -v python motion-generation`、`python -m pip show numpy lerobot` 和 import 路径确认实际解释器与包来源（若环境没有 pip，用 `uv pip show --python <python> ...`）。
 
@@ -82,12 +74,12 @@ bash init.sh doctor
 
 ## 3. 运行前核验
 
-在 source 正确工作空间的终端运行（将包名换成当前机器人）：
+在已加载正确工作空间的终端核对包来源。下例使用 G1D，其他机器人换成对应的描述包和控制器。
 
 ```bash
 ros2 pkg prefix robot_common_launch
-ros2 pkg prefix <robot>_description
-ros2 pkg prefix <controller_package>
+ros2 pkg prefix unitree_g1d_description
+ros2 pkg prefix ocs2_wbc_controller
 ```
 
 展开实际 xacro，传 `ros2_control_hardware_type:=isaac_sim` 和实际 `isaac_prim_path:=...`，确认输出包含 `IsaacSimSystem` 及正确 prim。展开只是静态检查，不启动控制器。

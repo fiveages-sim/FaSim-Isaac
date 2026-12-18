@@ -14,7 +14,9 @@
 
 ## 快速开始
 
-新机从 `main` 获取 FaSim-Isaac 和 lerobot_ros2，按[手册第 1 节](../../docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)初始化父仓指定的资产提交。W2 另需 robots 内的 Gen2。复现任务时跳过 FaSim 菜单 1、2。
+下列一键操作针对现有参考工作区。新项目按[项目编排 Skill](../../.agents/skills/fasim-project-motion-generation/SKILL.md)组织并独立验证。接入前先查[工作区限制和 Judge 验收](../../docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)。
+
+新机按[手册第 1、2 节](../../docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)获取本分支及配套编排环境，初始化父仓指定的资产提交。W2 另需 robots 内的 Gen2。复现任务时跳过 FaSim 菜单 1、2。
 
 在 FaSim 根目录运行 `./init.sh --install-sdg`、`./init.sh --check-sdg`。使用 `./run.sh` 的 `newton-physx` 预设，先切换到 PhysX 再加载项目场景。G1 等站立策略触发 Play，G1D、W2 直接 Play。另开终端进入扩展目录。
 
@@ -310,12 +312,12 @@ pinocchio 只用于可选的对拍自检。
 
 ## 数据体检
 
-采完先跑这三条，全绿再拿去训练：
+采完后将 `SESSION`、`ROBOT` 和 `EPISODE` 分别设为实际会话目录、机器人键和打包后的 NPZ 路径，逐项检查后再训练。
 
 ```bash
-./scripts/sdg.sh pack <session> --robot <robot>   # 看「末端指令位姿」是否写入
-./scripts/sdg.sh diag <episode.npz>               # 7 项体检，末尾给结论
-./scripts/sdg.sh shots <session> --segment        # 拼图，人眼确认画面
+./scripts/sdg.sh pack "$SESSION" --robot "$ROBOT"   # 看「末端指令位姿」是否写入
+./scripts/sdg.sh diag "$EPISODE"               # 7 项体检，末尾给结论
+./scripts/sdg.sh shots "$SESSION" --segment        # 拼图，人眼确认画面
 ```
 
 `diag` 的 7 项：
