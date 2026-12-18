@@ -3,15 +3,25 @@ name: fasim-project-motion-generation
 description: >-
   Author, debug, and closed-loop verify self-contained fa-project-usd
   motion-generation tasks across multiple robots (FiveAges W2, Galbot S1, etc.).
-  Covers project-local env/task_configs layout without lerobot_ros2/examples
-  coupling, mobile-base WBC (world vs base_link, BODY_RELATIVE posture stability,
-  run_on: not_first base re-centering) and fixed-base full_body WBC (HEAD_GAZE
+  Covers project-local env/task_configs layout (brand-accurate env/W2 vs
+  env/Anigon) without lerobot_ros2/examples coupling, articulated fixture
+  operability & proxy-collider pre-audit (USD DriveAPI deg-unit damping,
+  PrismaticJoint DriveAPI:linear, multi-box contact-feature & open-window
+  colliders, visibility=invisible+purpose=guide), empty-background surrounding
+  SphereLights & industrial PBR / OmniSurface frosted-glass materials with
+  headless RTX preview, mobile-base WBC (world vs base_link, BODY_RELATIVE
+  posture stability, run_on: not_first base re-centering), single-arm waist-yaw
+  WBC (LEFT/RIGHT_ARM_DISABLE, single_arm.pick close_gripper & pose_tol_pos
+  persistence, ee_tip xformOp:orient, RG75 load_type3 under-support cradle
+  grasp, flipped 160deg hook, dual-latch door close & 2-leg L-path lock, OCS2
+  body_link4 selfCollision avoidance), fixed-base full_body WBC (HEAD_GAZE
   reset on MoveJ, BODY_CUSTOM_LOCK waist/reverse-chassis reach), HOLD
   transitions before Nav2, marker-based dual_arm.carry / rigid-body aligned
   dual_arm.place / parallel_place, 2-end natural resting pitches, RG75 20-box
   object-USD grasp-marker authoring, P0/P1/P2 motion-preflight & motion-verify
-  (isolated ROS_DOMAIN_ID), directional flow-rack PhysxSurfaceVelocityAPI, MoveJ
-  head/limit/URDF symmetry triage, and Nav2 via_offsets safe turnarounds.
+  (isolated unused ROS_DOMAIN_ID), directional flow-rack PhysxSurfaceVelocityAPI,
+  MoveJ head/limit/URDF symmetry & long-EE wrist-tuck triage, and Nav2
+  via_offsets safe turnarounds.
 ---
 
 # FaSim Project Motion Generation (`fa-project-usd`)
@@ -28,11 +38,30 @@ Companion skills (do not duplicate):
 
 - **No external `lerobot_ros2/examples` coupling:** every `fa-project-usd` project is self-contained. Never point `extends:` or `motion-generation` discovery at `lerobot_ros2/examples/IsaacSim/robots`; purge legacy `v1` scenes and standalone `robots/` duplicates.
 - **Canonical directory layout:**
-  - `env/<Brand>/default.usda` + `env/<Brand>/robot.yaml` (one `robot.yaml` per robot variant in the project, e.g. `env/Anigon/robot.yaml`, `env/Galbot/robot.yaml`).
+  - `env/<Brand>/default.usda` + `env/<Brand>/robot.yaml` (one `robot.yaml` per robot variant in the project; use `env/W2/` for standard FiveAges W2 and reserve `env/Anigon/` strictly for scenes with Anigon skinning).
+  - `maps/<project>/map.{png,yaml}` generated from actual USD world-space obstacle footprints (never ship placeholder `maps/open/`).
   - `task_configs/<robot_key>/*.yaml` (grouped cleanly by `robot_key`, never mixed into root alongside other robots).
   - `task_configs/.meta/objects/*.yaml` for shared USD rigid-body & grasp-marker registries (`boxes.yaml`, `shelves.yaml`).
 - **Passive EE / suction:** do not wire `hook` or `suction` into `ros2_control` as fake joints (`joint_state_broadcaster` fails); keep suction control outside `ros2_control` (`suction_controller` naming) and detect actual actuated joints from USD.
 - **Project `README.md`:** document project scenes, robot options, and task keys concisely with images; strip boilerplate framework explanations.
+
+### 1.1 Scene-Asset Operability & Proxy Collider Pre-Audit
+
+Before writing task YAMLs for articulated fixtures (doors, latches, drawers) or heavy CAD workpieces, run a fast (~12 s) standalone headless PhysX script to prove every mechanism moves and every dynamic part settles cleanly (`dz ≈ 0 mm`):
+
+- **USD `DriveAPI("angular")` damping is in `N·m / (deg/s)` (57.3× SI `N·m·s/rad`):** SI-scale numbers like `1.5–5.0` effectively weld light latches/doors (`~86–286 N·m·s/rad`). Tune rotary latch/hinge damping to `~0.05–0.08` so latches stay put when released yet rotate freely on contact and doors swing smoothly.
+- **`PhysicsPrismaticJoint` uses `PhysicsDriveAPI:linear`, NOT `:X`:** `drive:X:physics:damping` on a prismatic joint is silently ignored by PhysX; author `PhysicsDriveAPI:linear` (`drive:linear:physics:damping`, `stiffness = 0`) so drawers have real viscous resistance without drifting.
+- **Multi-box analytical colliders for complex workpieces, slotted fixtures & flush door panels:** replace dense CAD meshes (e.g., 500k+ verts) with analytical `def Cube` colliders (`contactOffset = 0.002`) that preserve **every protruding physical contact zone AND every open gripper window** (grip lugs, discrete rack standoffs, 4 corner guide posts rather than solid side bars — never collapse stepped parts or slotted racks into one deck/bounding box). Align door panel colliders flush with the visual panel mesh (`Mesh_237`) so hooks/arms never visually clip through the door. In vanilla OpenUSD `pxr` (without `PhysxSchema`), author both schemas atomically via `Sdf.TokenListOp.Create(["PhysicsCollisionAPI", "PhysxCollisionAPI"])` so neither clobbers the other.
+- **Hide every proxy collider in USD:** author **both** `token visibility = "invisible"` and `uniform token purpose = "guide"` on every pure-collider `Cube`/proxy `Mesh`, and audit composed parent layers (e.g. `board_drawer.usda`) for stray `token visibility = "inherited"` overrides that re-expose hidden child colliders. Keep `visibility = "inherited"` only on textured visual CAD meshes that also carry collision.
+
+### 1.2 Scene Lighting (`empty` vs `warehouse`) & Industrial PBR / Frosted Glass Materials
+
+- **Put surrounding `SphereLight`s inside `World.background = "empty"`:** never leave `/Environment/defaultLight` (`DistantLight`) outside `defaultPrim = "World"` in `scenes/scene.usda` — `env/<Brand>/default.usda` payloads only `/World` onto `/World/scene` (dropping `/Environment`), while opening `scene.usda` directly leaks the distant light into `warehouse`. Author 4 corner `SphereLight`s (`SphereLight_Corner_{PP,PN,NP,NN}`, `radius ≈ 0.35`, `intensity ≈ 45000–50000`, `Z ≈ 2.8`) inside `variantSet "background" -> "empty"` around the workspace footprint so `empty` is evenly illuminated from all sides and `warehouse` remains cleanly isolated.
+- **Matte white metal vs brushed stainless steel under dark-sky `empty` Grid:** in RTX Path Tracing over a black Grid sky, `metallic >= 0.85` on white reflects the dark sky and reads as dark grey rather than white. Use:
+  - **Matte white powder-coated metal** (cabinets, doors): `diffuseColor ≈ (0.86, 0.87, 0.89)`, `metallic ≈ 0.25`, `roughness ≈ 0.45`.
+  - **Brushed stainless steel / machined silver** (shelves, workpieces, latches/hinges): `diffuseColor ≈ (0.76–0.80, 0.78–0.82, 0.80–0.85)`, `metallic ≈ 0.85–0.90`, `roughness ≈ 0.26–0.30`.
+- **Transparent frosted glass on closed cabinets (`OmniSurface.mdl`):** pure refractive `OmniGlass` blocks direct shadow rays into a closed unlit chamber (rendering pitch black), while `UsdPreviewSurface` `opacity` alone renders flat opaque in `RaytracedLighting`. Author Isaac Sim's built-in `OmniSurface.mdl` (no external file path) on `outputs:mdl:{surface,displacement,volume}` with `thin_walled = true`, `enable_specular_transmission = true` (`specular_transmission_weight ≈ 0.78`, `specular_reflection_roughness ≈ 0.28`), subtle surface diffusion (`diffuse_reflection_weight ≈ 0.18`), outer glass sheen (`coat_weight ≈ 0.25`, `coat_roughness ≈ 0.14`), and `enable_opacity = true, geometry_opacity ≈ 0.55` (lets external lights softly illuminate interior drawers through the frosted pane), keeping a matching translucent `UsdPreviewSurface` fallback on `outputs:surface`.
+- **Visual RTX check:** after lighting or material edits, render a quick (~25 s) headless Isaac Sim `omni.replicator` preview (`PathTracing` with 1 step × 32 subframes, or `RaytracedLighting`) and inspect the PNG via `read_file` rather than guessing from shader numbers alone.
 
 ---
 
@@ -78,13 +107,25 @@ On mobile-base WBC (`hasMobileBase() == true`, e.g. Galbot S1):
 - **Object-USD grasp-marker authoring (`RG75`):** when flipping/carrying drops or slips, fix the grasp marker on the **object USD** itself (`objects/<part>.usdc`), not via scene overrides. Audit every marker against **all 20 RG75 finger collision boxes** (especially the thin rear `Cube_back_rib` extending `+34.8 mm` from the closed pad face = `+72.3 mm` when open!) and verify **symmetric parallel-wall contact (`>= 18 mm` on both fingers, `|center| <= 4 mm`)** — never pinch a 45° bevel or flared shoulder where one finger only touches `< 2 mm` (PhysX wedges/pops the part out during rotation even at high closing effort).
 - **Directional flow-rack physics (`shelf2`):** never set zero isotropic friction on roller shelves (boxes drift sideways during placement). Keep friction `~0.5` and apply `PhysxSurfaceVelocityAPI` along the rack's inward roll axis on each level collider.
 
+### 3.1 Single-Arm / Asymmetric Dual-EE (`RG75` + Passive `Hook_type1`) & Waist-Yaw WBC
+
+- **Disable the idle arm during single-arm waist-yaw operations:** in `full_body` WBC (`ARMS_INDEPENDENT`), keeping the unused arm active in world-frame pose hold actively fights torso waist rotation (`body_joint4`). Send `LEFT_ARM_DISABLE` for right-arm-only hook blocks and `RIGHT_ARM_DISABLE` for left-arm-only gripper blocks; pair with `BODY_FREE` + `BASE_LOCK` to span multiple fixture zones (e.g., left/right cabinet latches, door pull, drawer, rack slot) from one parked stance via waist yaw instead of repeated Nav2 re-docking.
+- **Explicit `close_gripper` & `pose_tol_pos` hygiene across `single_arm.*` blocks:** `single_arm.pick` persists `close_gripper` across consecutive calls, and `runner.py` persists per-block `pose_tol_pos` on `ctx.task_cfg.common`. Explicitly set `close_gripper` on **every** `single_arm.pick` block, and whenever a precision scoop/seat block tightens `pose_tol_pos` (e.g. `0.005`), explicitly restore `pose_tol_pos: 0.012` on the following block so move-relative/retreat stages do not spuriously time out at `6 mm`.
+- **Under-support cradle grasp (`RG75 load_type3` & slotted fixtures):** on L-blade cradle pads (`11.2 mm` bottom blades + upper side clamp walls), lower `grasp_01` into the fixture's open channel **below** the workpiece body (with `>= 10 mm` gap below body bottom and `>= 2 mm` frame clearance above fixture rims), enter vertically from above with jaws open, and close so the blades slide underneath (`~18 mm` positive form-closure support) while the side walls clamp at `open_frac ≈ 0.10` (never pinch at `0.58` with the blade tips!). Pair with `pose_tol_pos: 0.005` + `hold_current_pose_on_grasp: false` (default `12 mm` tol + `hold_current_pose_on_grasp: true` stops `CloseIn` `8–10 mm` high and pinches the side wall), tighten Judge `grip_max_closed: 0.40` to catch regressions, and after `single_arm.place` release execute a **pure vertical `ee_retreat_offset` lift** before a separate horizontal `single_arm.move_relative` pull-out (a diagonal retreat clips the rack's front corner posts with the leading edge of the `50 mm` blade).
+- **Flipped hook opening, dual-latch door closing & OCS2 `selfCollision` avoidance:**
+  - **Offset flipped hook off exact `180°`:** when flipping a passive hook upward to avoid snagging the robot while opening a door, roll to `~160°` (not dead `180°`) to avoid SLERP antipodal ambiguity driving wrist `j5` into its `+168°` limit.
+  - **Lift dual-latch doors strictly in the clear center zone:** keep wide grippers (`RG75 load_type3`, `±112 mm` closed) centered between both latches (`>= 10 cm` margin to each latch). Grazing an unlocked rotary latch spins it back into the striker interference zone (`[-68°, +38°]`), physically jamming the door at `~3°` and causing the holding arm to shove the base backward.
+  - **Avoid `body_link4` vs forearm OCS2 `selfCollision` (`HOLD`):** when lifting a door with a long EE, shift `nav_to_door_close` laterally to align the active shoulder (`Y_target - Y_base ≈ +0.24 m`), keep the MoveJ prep elbow wide (`j2 ≈ 0.95`), use `BASE_UNLOCK` during the 3-stage lift, and switch back to **`BASE_LOCK`** before enabling the second arm to lock a latch (keeping `BASE_UNLOCK` while one arm presses a rigid door + the other reaches triggers WBC conflict).
+  - **2-leg L-path for locking horizontal rotary latches:** when a rotary latch stays horizontal (`~+118°`), use `single_arm.pick`'s `Prepare → CloseIn → Lift` as a vertical `-Z` push near the tip (`+118° → +70°`) followed by a horizontal `-Y` sweep (`+70° → 0°`), maintaining `>= 70 mm` clearance from the pivot hub across `±15°` initial-angle variance.
+- **`ee_tip` USD chain requires `xformOp:orient` (never `rotateZYX`):** `robot_action_composer`'s `sim_backend/isaac.py` local-chain resolver parses `xformOp:translate` + `xformOp:orient` / `xformOp:rotateXYZ`, ignoring `xformOp:rotateZYX`. Author EE mounts and tool-tip markers (`RG75/pad_tcp`, `Hook_type1/hook_tcp`) with `xformOp:orient` so `ee_tip` points directly at the upstream asset prim with zero scene-local workarounds.
+
 ---
 
 ## 4. MoveJ, Joint Limits & Upstream URDF Symmetry Triage
 
 - **Always include `head_positions` in MoveJ on full-body controllers:** `ocs2_wbc_controller` owns all 17 joints (`[body | head×2 | left×7 | right×7]`). During `HEAD_GAZE`, head joints can rest near/beyond MoveJ limits; omitting `head_positions` copies raw measured head angles and causes `StateMoveJ::validatePositionRequest()` to reject the **entire** MoveJ command until timeout.
 - **Strictly interior joint targets:** keep `navigate_gesture` waist strictly inside URDF limits (Galbot S1: `body_positions: [0.74]` inside `[0, 0.75]`). Check initial joint config against tables/racks to avoid spawn/start collisions.
-- **Keep arms raised during navigation:** run `parallel: [navigate_gesture, nav_to_carry]` before `pre_ocs2_carry_pose` (with `head_positions: [0.0, 0.0]`) so arms clear obstacles in transit.
+- **Keep arms raised & wrist-tucked for long EEs during navigation / waist turns:** run `parallel: [navigate_gesture, nav_to_carry]` before `pre_ocs2_carry_pose` (with `head_positions: [0.0, 0.0]`) so arms clear obstacles in transit. When adopting compact Bosch POC navigation folds (`[-0.638, 1.528, 1.562, -1.680, 0, -0.787, 0]`) with extra-long EEs (`RG75 load_type3`, `353 mm`), fold the wrist further inward (`j4 = -1.950, j6 = +0.550`) to cut waist-turn sweep radius (`0.49 m → 0.33 m`) and split tucked waist rotation (`turn_waist_*_movej`) from forward arm extension (`pre_pick_movej`) so long grippers never clip shelf posts or open doors.
 - **MoveJ `Head feedback outside measured tolerance`:** disable FiveAges W2's hardcoded `-23°` `head_coupling` envelope in `ros2_controllers.yaml` (`head_coupling: { enabled: false }`) for robots with larger pitch limits like Galbot S1 (`±35°`). See `fasim-ros2-control-launch` §6.
 - **Asymmetric left/right failure on symmetric Cartesian targets:** when logged EE targets are level/symmetric yet one arm fails with large error (e.g. `206 mm` vs `7 mm`), inspect upstream xacro/URDF joint limits, axes, and mounting signs (e.g. `galbot_s1_description`) against official upstream specs before tuning task YAML.
 
@@ -125,7 +166,7 @@ Before asking a human to watch GUI Isaac Sim, close the loop automatically in tw
      --task-key transfer_and_rotate_blade \
      --trials 3 --sim isaac-headless --no-keep-sim --timeout 600
    ```
-   - **Always isolate `ROS_DOMAIN_ID`** (e.g. `42`) when running `--sim isaac-headless`: otherwise `probe_isaac_sim()` on domain `0` attaches to any already-running GUI Isaac Sim (potentially a different scene) and pollutes the shared ROS graph.
+   - **Always isolate an unused `ROS_DOMAIN_ID`** (e.g. `73`; verify it is free on the host rather than blindly reusing `0` or another session's `42`) when running `--sim isaac-headless`: otherwise `probe_isaac_sim()` attaches to an already-running GUI/headless Isaac Sim from another scene and pollutes the shared ROS graph. If you ever cancel a running `motion-verify` early, inspect `/proc/*/environ` for that `ROS_DOMAIN_ID` and `SIGKILL` any orphaned `launch_scene.py` Kit child (Kit ignores `SIGTERM`) without touching other domains.
    - **Prefer `--no-keep-sim` for multi-trial runs:** repeated `/reset_simulation` cycles on a single `ROS=fiveages` + `NavigationLaunch` process accumulate reset latency (`67 s → 105 s → 155 s → 269 s`), whereas cold-booting headless Isaac Sim takes ~30 s and auto-cleans GPU processes after every trial.
    - **Check `verify_report.json` metrics:** require `pass_rate = 100%`, small in-hand slip (`max_slip_pos_mm < 10 mm`), positive `min_j67_margin_deg`, `body_back_lean_blocks == []` (`body_x` reported in `base_footprint`, not `world`), and zero `ROTATION_GRIP_LOST`.
 
@@ -149,7 +190,17 @@ Before asking a human to watch GUI Isaac Sim, close the loop automatically in tw
 | Torso leans far back on retreat then violently snaps upright on next pick | Toggling `BODY_FREE` (place) ↔ `BODY_RELATIVE` (pick) under `BASE_LOCK` | Keep `BODY_RELATIVE` throughout; use `BASE_LOCK` on `carry`, `BASE_UNLOCK` on rotate/place, and `run_on: not_first` `bimanual_align` to re-center the base |
 | Tapered object gets hooked upward by open RG75 finger on `RetreatLift` | Placed flat (`pitch = 0°`), leaving narrower end elevated; it drops onto open finger on release | Set exact 2-end natural resting `target_orientation_rpy` (`+6..10 mm` at both ends), `hold_current_pose=True` on release, and straight-up `retreat_lift_xyz` |
 | Coupled 90° rotation loses grip (`ROTATION_GRIP_LOST`, `L_grip → 0.00`, `slip ~21 mm`) despite high effort | Object-USD grasp marker pinches a 45° bevel/shoulder (`< 2 mm` contact on one finger) or collides with RG75 `Cube_back_rib` | Move marker on the **object USD** to flat parallel walls (`>= 18 mm` on both fingers, `|center| <= 4 mm`, `+3 mm` clearance to all 20 RG75 boxes) and verify 3/3 perturbed PASS with `motion-verify` |
-| `motion-verify --sim isaac-headless` fails with `Entity '...' does not exist` or hangs on 3rd+ reset | Attached to another scene's GUI Isaac Sim on domain `0`, or repeated `/reset_simulation` accumulated reset lag | Run with isolated `ROS_DOMAIN_ID=42` and `--no-keep-sim` so each trial runs in a clean headless instance and auto-exits |
+| `motion-verify --sim isaac-headless` fails with `Entity '...' does not exist` or hangs on 3rd+ reset | Attached to another scene's GUI Isaac Sim on domain `0`, or repeated `/reset_simulation` accumulated reset lag | Run with an unused isolated `ROS_DOMAIN_ID` (check host first) and `--no-keep-sim` so each trial runs in a clean headless instance and auto-exits |
+| Articulated door/latch won't budge or drawer drifts freely with no damping | USD `DriveAPI("angular")` damping is in `N·m/(deg/s)` (`57.3×` SI); prismatic joint used `PhysicsDriveAPI:X` instead of `:linear` | Tune rotary damping to `~0.05–0.08`, switch prismatic drive to `PhysicsDriveAPI:linear`, and verify in a standalone 12 s PhysX check before writing task YAML |
+| Proxy collider renders as solid grey/white box covering door window or handle | Collider `Cube` left at `visibility="inherited"` (or overridden back to `inherited` in parent assembly like `board_drawer.usda`) | Set `token visibility = "invisible"` + `uniform token purpose = "guide"` on all pure-collider prims and audit composed parent overrides |
+| Single-arm waist-yaw reach stalls or rotates robot torso sluggishly | Unused arm stays active in `ARMS_INDEPENDENT` world-frame pose hold and resists `body_joint4` | Add `LEFT_ARM_DISABLE` (right-arm ops) / `RIGHT_ARM_DISABLE` (left-arm ops) to `robot.send_mode_command` and use `BODY_FREE` + `BASE_LOCK` |
+| Gripper skips closing on `single_arm.pick` after a passive-hook `single_arm.pick` | `close_gripper: false` persisted from the preceding `single_arm.pick` call | Explicitly author `close_gripper: true` or `false` on every `single_arm.pick` block |
+| Right-arm hook snaps 180° on Play or `ee_tip` offset is rotated 180° | Upstream mount authored `xformOp:rotateZYX=(0,0,-180)` with mismatched `AssemblerFixedJoint.localRot0=(1,0,0,0)` (ignored by `sim_backend/isaac.py`) | Fix upstream EE asset + mounts to Play-safe identity weld (`xformOp:orient`, flange rotation on non-RB children, canonical `<ee>_tcp` prim); see `fasim-ros2-control-launch` §2.1 |
+| Under-support cradle grasp (`RG75 load_type3`) pinches sides (`L_grip=0.58`) instead of sliding underneath | Default `pose_tol_pos=0.012` + `hold_current_pose_on_grasp=true` freezes `CloseIn` `8–10 mm` high, placing L-blades against workpiece sides | Lower `grasp_01` into the fixture channel (`>= 10 mm` below body bottom), set `pose_tol_pos: 0.005` + `hold_current_pose_on_grasp: false` (restore `0.012` on next block), tighten Judge `grip_max_closed: 0.40`, and preserve open rack window colliders + vertical post-place lift |
+| Cabinet door jams at `~3°` during lift and robot base slides backward under `BASE_LOCK` | Wide gripper (`RG75 load_type3`) grazed an unlocked rotary latch during door lift, spinning it back into the striker collision zone (`[-68°, +38°]`) | Shift door-lift Y and `nav_to_door_close` Y together into the clear center between both latches (`>= 10 cm` clearance to each latch, keeping shoulder alignment `Y_lift - Y_base ≈ +0.24 m`), and switch `BASE_UNLOCK → BASE_LOCK` before enabling the second arm |
+| Door lift triggers OCS2 `HOLD` or flipped hook drives `j5` into `+168°` limit | `body_link4` vs forearm `selfCollision` from tight prep elbow / centerline stance, or exact `180°` hook roll SLERP ambiguity | Keep prep elbow wide (`j2 ≈ 0.95`) + shoulder-aligned stance + `BASE_UNLOCK` on lift; tilt flipped hook `~20°` off `180°` (`160°` roll) |
+| Frosted glass door window renders pitch black (`OmniGlass`) or flat opaque (`UsdPreviewSurface`) | Pure refractive `OmniGlass` blocks direct shadow rays into a closed unlit chamber; `UsdPreviewSurface` `opacity` skips translucent transmission in `RaytracedLighting` | Use built-in `OmniSurface.mdl` (`thin_walled=true`, `enable_specular_transmission=true`, `specular_transmission_weight≈0.78`, `specular_reflection_roughness≈0.28`, `diffuse_reflection_weight≈0.18`, `enable_opacity=true`, `geometry_opacity≈0.55`) + verify via headless RTX render |
+| White metal cabinet looks dark grey in `empty` Grid background, or `scene.usda` lighting differs from `env/W2/default.usda` | High `metallic` (`0.85+`) on white reflects the black Grid sky; `/Environment/defaultLight` outside `/World` is ignored when `scene.usda` is payloaded onto `/World/scene` | Use `metallic≈0.25, roughness≈0.45` for matte white powder-coated metal (`metallic≈0.88, roughness≈0.26` for stainless steel), and place 4 corner `SphereLight`s inside `World.variantSet "background" -> "empty"` |
 
 ---
 

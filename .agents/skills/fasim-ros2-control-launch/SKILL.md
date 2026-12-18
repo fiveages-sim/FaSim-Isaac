@@ -165,7 +165,15 @@ Rules:
    resolves to the parent wrist RB. Prefer this over inventing wrist+offset
    unless you have measured TF.
 3. **`localPos0/localRot0` = EE translate/orient under tcp** (not double-count
-   tcp's own wrist offset). Mismatch → disjointed snap → tensors invalidate.
+   tcp's own wrist offset). Always use `xformOp:orient` — **never** `xformOp:rotateZYX`
+   (conflicts with EE root `xformOpOrder` and is ignored by `robot_action_composer`'s
+   local-chain `ee_tip` resolver). Mismatch → disjointed snap → tensors invalidate.
+   For jointless `fixed_ee` assets (`Hook_type1`, `Scoop_type1`, `Concave_type1`),
+   prefer the **Play-safe identity weld** pattern: keep EE root, `gripper_base`, and
+   `AssemblerFixedJoint` strictly identity (`(1,0,0,0)`), place any fixed flange
+   rotation on the non-RB visual + collision children inside the EE asset, author
+   a canonical `<ee>_tcp` Xform directly under the EE root (aligned with `link7/tcp`),
+   and add `Physics/mujoco.usda` with `mjc:gravcomp = 1` on `gripper_base`.
 4. **Never** leave a live ArtRoot under the robot Xform (dual Dex1 = 3 roots).
 5. **Never** hot-swap EE / Physics while Playing — deleted finger prims invalidate tensors.
 6. Parent `isaac:physics:robotJoints/Links` must include the composed EE path;
@@ -379,7 +387,7 @@ Dual room acceptance (`environment/.../G1D/dual/room.usda`, ATM off OK):
 | `Pattern '…/base_link' did not match any articulations` | (1) `Physics` 变体与当前引擎不一致（Switcher 未切到 / sticky 挡住）— 勿 env pin，清 mount sticky，Reload。 (2) Nested EE ArtRoot: mount `active=false` + `delete apiSchemas`。 (3) Composite ArtRoot 在 robot Xform — retarget `targetPrim` |
 | JSB `No state interfaces found to publish` | Synth HW empty: W2 ArtRoot=`base_link` but DOFs are siblings — node must expand synth scope to robot Xform; also mute nested ArtRoots so `discover_articulations` sees exactly one root |
 | `'/World' contains N ArticulationRootAPI` (dual robot) | Synth scope must not expand ArtRoot→World when siblings are other robots; each CM `targetPrim` stays on its robot ArtRoot |
-| `disjointed body transforms` / whole robot snaps | Fix Assembler `localPos0` to match link offset |
+| `disjointed body transforms` / whole robot or EE snaps 180° on Play | Fix Assembler `localPos0`/`localRot0` to match authored `xformOp:translate`/`xformOp:orient` (never `rotateZYX`); for jointless `fixed_ee` (`Hook_type1`/`Scoop_type1`/`Concave_type1`), put flange rotation on non-RB visual+collision children and keep an identity weld (§2.1) |
 | MimicJoint / nested ArtRoot / Dex1 | ArtRoot on `root_joint`; mount `active=false` + `delete apiSchemas`; weld to tcp/wrist |
 | Dual G1D arms scatter (Dex3) | (1) Dex3 `Side=right` must not re-payload Hand/right Physics (double ArtRoot). (2) Mount: `root_joint` active=false + delete ArtRoot on palm. (3) Place `G1D_01` — missing TF → origin depenetration kills both arts |
 | JSB `left_gripper_joint/position` not available (Dex3) | `dex3` must be in `eef_control_registry` as **hand** (unitree_dex `dex3.side.yaml`). Unregistered → gripper template → JSB claims `left_gripper_joint` while Isaac HW has `left_hand_*` |
