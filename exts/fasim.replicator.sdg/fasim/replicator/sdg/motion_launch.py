@@ -22,7 +22,7 @@ DEFAULT_REPO = Path.home() / "lerobot_ros2"
 #:
 #: 两边是**两套独立的任务定义**：
 #:   sdg:      configs/<robot>/tasks/<task>.yaml          （采集/场景/相机）
-#:   编排:      robots/<Robot>/task_configs/**/<task>.yaml （技能序列）
+#:   编排:      <workspace>/task_configs/[<robot>/]<task>.yaml （技能序列）
 #: 名字不一定相同，所以显式映射。没有映射时按同名处理。
 DEFAULT_MAP: dict[tuple[str, str], tuple[str, str]] = {
     ("unitree_g1d", "sinopec_test_tube"): ("unitree_g1d", "pick_tube_full"),
@@ -152,12 +152,101 @@ def shlex_quote(s: str) -> str:
     return shlex.quote(str(s))
 
 
+def _project_binding(ws: Path, robot: str, task: str, scene: str, require_judge: bool = False) -> dict:
+    """Resolve SDG's explicit workspace without importing composer into Isaac."""
+    from .config_io import _read_yaml
+
+    env = ws / "env"
+    if not env.is_dir():
+        raise ValueError(f"project workspace needs env/: {ws}")
+    if not robot or Path(robot).name != robot or robot in (".", ".."):
+        raise ValueError(f"invalid robot key: {robot!r}")
+
+    root = ws / "robot.yaml"
+    profiles = [root] if root.is_file() else []
+    profiles.extend(sorted(env.glob("*/robot.yaml")))
+    selected = []
+    robot_keys = set()
+    for path in profiles:
+        profile = _read_yaml(path)
+        key = profile.get("extends") or profile.get("key")
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f"expected key or extends in {path}")
+        robot_keys.add(key)
+        if key == robot:
+            selected.append((path, profile))
+    if len(selected) != 1:
+        raise ValueError(f"expected one robot.yaml for robot={robot!r} under {ws} "
+                         f"(root or env/*), found {len(selected)}")
+    profile_path, profile = selected[0]
+    legacy = len(profiles) == 1 and profile_path == root and bool(profile.get("extends"))
+
+    # Never search another robot's subtree for a missing task in a split project.
+    shared = ws / "task_configs"
+    per_robot = shared / robot
+    if profile.get("task_configs_dir"):
+        override = Path(str(profile["task_configs_dir"])).expanduser()
+        directory = ws / override
+        if not directory.is_dir():
+            directory = profile_path.parent / override
+    elif not profile.get("extends") or any((shared / key).is_dir() for key in robot_keys):
+        directory = per_robot
+    else:
+        # Some older projects share flat tasks between several extends profiles.
+        directory = shared
+
+    matches = []
+    for path in directory.rglob("*"):
+        if path.suffix not in (".yaml", ".yml") or not path.is_file():
+            continue
+        if any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(directory).parts):
+            continue
+        config = _read_yaml(path)
+        if config.get("task_key") == task:
+            matches.append((path, config))
+    if len(matches) != 1:
+        raise ValueError(f"expected one task_key={task!r} under {directory}, found {len(matches)}")
+    task_path, config = matches[0]
+    presets = config.get("scene_presets") or {}
+    if not isinstance(presets, dict):
+        raise ValueError(f"invalid scene_presets in {task_path}")
+    if not scene:
+        scene = "default" if legacy else str(config.get("default_scene") or next(iter(presets), "default"))
+    if not legacy and presets and scene not in presets:
+        raise ValueError(f"unknown scene={scene!r} for {task_path}, available: {list(presets)}")
+    phases = []
+    if require_judge:
+        judge = config.get("judge") or {}
+        if not isinstance(judge, dict) or not judge.get("enabled", True) or not judge.get("auto_diag_report", True):
+            raise ValueError(f"require_judge needs enabled queue Judge and automatic reports in {task_path}")
+        if judge.get("diag_dir") or judge.get("report_path") or config.get("chain"):
+            raise ValueError("require_judge needs a single queue with no custom Judge output path")
+        rules = judge.get("rules", [])
+        if not isinstance(rules, list):
+            raise ValueError(f"expected a list of Judge rules in {task_path}")
+        for rule in rules:
+            name = rule.get("name") if isinstance(rule, dict) else None
+            if not isinstance(name, str) or not name.strip() or name.strip() in phases:
+                raise ValueError(f"expected unique Judge rule names in {task_path}")
+            phases.append(name.strip())
+        if not phases:
+            raise ValueError(f"no Judge rules in {task_path}")
+    return {
+        "judge_phases": phases,
+        "layout": "overlay" if legacy else "project",
+        "profile_path": str(profile_path),
+        "task_path": str(task_path),
+        "scene": scene,
+    }
+
+
 def preflight(
     *,
     repo_arg: str = "",
     robot_key: str,
     task_key: str,
     motion_task: str = "",
+    scene: str = "",
     check_runtime: bool = False,
     stream=None,
 ) -> tuple[bool, dict]:
@@ -177,10 +266,14 @@ def preflight(
     robot, task = resolve_target(robot_key, task_key)
 
     from .config_io import load_task_config, REPO_ROOT
-    import yaml
+
+    binding = {"layout": "examples", "scene": scene or "default"}
 
     try:
         motion = load_task_config(robot_key, task_key).motion
+        require_judge = motion.get("require_judge", False)
+        if not isinstance(require_judge, bool) or (require_judge and not motion.get("workspace")):
+            raise ValueError("motion.require_judge must be boolean and needs an explicit workspace when enabled")
         if motion.get("workspace"):
             raw_workspace = os.path.expandvars(str(motion["workspace"]))
             if "$" in raw_workspace:
@@ -189,21 +282,11 @@ def preflight(
             ws = (ws if ws.is_absolute() else REPO_ROOT / ws).resolve()
             robot = str(motion.get("robot") or robot_key)
             task = str(motion_task or motion.get("task") or task_key)
-            profile = ws / "robot.yaml"
-            if not profile.is_file() or not (ws / "env").is_dir():
-                raise ValueError(f"project workspace needs robot.yaml and env/: {ws}")
-            overlay = yaml.safe_load(profile.read_text()) or {}
-            if overlay.get("extends") != robot:
-                raise ValueError(f"project extends={overlay.get('extends')!r}, requested robot={robot!r}")
-            matches = [p for p in (ws / "task_configs").rglob("*.yaml")
-                       if ".meta" not in p.parts
-                       and (yaml.safe_load(p.read_text()) or {}).get("task_key") == task]
-            if len(matches) != 1:
-                raise ValueError(f"expected one task_key={task!r} under {ws}, found {len(matches)}")
+            binding = _project_binding(ws, robot, task, scene or str(motion.get("scene") or ""), require_judge)
         else:
             task = motion_task or task
             ws = find_workspace(repo, robot)
-    except (OSError, ValueError, RuntimeError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         print(f"[motion] ERROR {exc}", file=out)
         return False, {"repo": str(repo), "error": str(exc)}
     if ws is None:
@@ -225,13 +308,16 @@ def preflight(
         "task_key": task,
         "sdg_robot": robot_key,
         "sdg_task": task_key,
+        **binding,
     }
     if check_runtime:
         # 在一键任务入口执行一次。采集开始后不要为每轮或回 HOME 再启动探针。
         error = _runtime_error(info)
         if error:
-            print(f"[motion] ERROR 编排环境预检失败\n{error}\n"
-                  f"请在 {repo} 核对 ./init.sh ros2-workspace，"
+            print(f"[motion] ERROR 编排环境预检失败\n{error}", file=out)
+            if info["layout"] == "project":
+                print("请核对 composer 是否支持项目布局，以及机器人、任务和场景配置。", file=out)
+            print(f"ROS 导入错误请在 {repo} 核对 ./init.sh ros2-workspace，"
                   "执行 ./init.sh env 后用 ./init.sh doctor 检查消息来源。", file=out)
             return False, {**info, "error": error}
     return True, info
@@ -239,14 +325,15 @@ def preflight(
 
 def _runtime_error(info: dict) -> str:
     """在编排实际的登录 shell 中触发 ROS 接口延迟导入，不连接机器人。"""
-    probe = "from robot_action_composer.ros_interface_utils import build_ros2_interface_from_robot_cfg"
-    cmd = _wrap_shell(info, [
-        "type motion-generation >/dev/null && python -c", shlex_quote(probe),
-    ])
+    probe = Path(__file__).resolve().parents[3] / "scripts" / "check_motion_runtime.py"
+    args = [str(probe)]
+    if info["layout"] == "project":
+        args.extend(info[key] for key in ("workspace", "robot", "task_key", "scene", "profile_path", "task_path"))
+    cmd = _wrap_shell(info, ["type motion-generation >/dev/null && python", *map(shlex_quote, args)])
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
     except subprocess.TimeoutExpired:
-        return "导入编排接口超时（20 秒）"
+        return "编排环境预检超时（20 秒）"
     except OSError as exc:
         return str(exc)
     if result.returncode:
@@ -259,7 +346,7 @@ def run_motion(
     repo_arg: str = "",
     robot_key: str,
     task_key: str,
-    scene: str = "default",
+    scene: str = "",
     extra_args: list[str] | None = None,
     background: bool = False,
     log_path: str = "",
@@ -270,7 +357,10 @@ def run_motion(
     Returns:
         进程退出码（前台模式）；后台模式返回 0（启动成功）。
     """
-    ok, info = preflight(repo_arg=repo_arg, robot_key=robot_key, task_key=task_key, motion_task=motion_task)
+    ok, info = preflight(
+        repo_arg=repo_arg, robot_key=robot_key, task_key=task_key,
+        motion_task=motion_task, scene=scene,
+    )
     if not ok:
         return 2
 
@@ -278,7 +368,7 @@ def run_motion(
         workspace=Path(info["workspace"]),
         robot=info["robot"],
         task_key=info["task_key"],
-        scene=scene,
+        scene=info["scene"],
         extra_args=extra_args,
     )
     cmd = _wrap_shell(info, args)
@@ -289,6 +379,7 @@ def run_motion(
     print(f"[motion] 仓库: {info['repo']}")
     print(f"[motion] 工作区: {info['workspace']}"
           f"{'' if info['activate'] else '  (无 venv，用当前 python)'}")
+    print(f"[motion] 场景预设: {info['scene']}")
     print("[motion] 关键开关: --no-reset（保住随机化）"
           " --no-ensure-ros2-stack（运控随 Isaac 进程内启动）")
 

@@ -34,11 +34,17 @@ G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试�
 
 有序抓放选 `placement_sequence`。先验证交接点放置与释放，再验证下一只手抓取和最终释放。W2 中间判据同时要求接收手远离方块，防止左手纠偏造成误判。参考[判据字段](../../../../docs/sdg/SDG_PLACEMENT_COMPLETION.md)。
 
+翻转或偏置放置可配置物体 `up_axis` 和参考物局部 `target_xy_m`。按[叶片任务](../../../../exts/fasim.replicator.sdg/configs/fiveages_w2/tasks/siemens_transfer_blade.yaml)核对方向、单位和容差。手动 `smoke` 缺少物体等必要项时只验收数据通路，随后用完整预设验证成功和失败样本。
+
+自包含单队列已有命名 Judge 规则时，可在 SDG 任务开启 `motion.require_judge: true`。保持项目自动报告和默认输出配置。每轮用新目录，自动采集核验 `judge/*/report.json` 和 SDG 采集判据。缺报告、漏阶段、场景不符或检查未通过时保留原始数据排查。独立编排和手动导出仍须人工核验。
+
+含底盘导航的任务先检查 Nav2、场景初态和实际规划 URDF。W2 叶片使用 `env/Anigon/sdg.usda` 对齐 ±68 mm 双臂安装座，检查固定关节锚点及 `diag` 的双侧 FK 一致性。每次重新启动编排前恢复机器人、物体和导航初态。16 维 EE 加夹爪动作没有导航指令，需单独说明移动段执行方式。
+
 ## 联合测试：验收 B
 
 1. 先完成 A。检查动态物体 `/get_entity_state` 和静态抓取点 `/get_prim_attribute`。停止竞争的目标发送器，确认内部运控运行，双足保留独立站立策略。
 2. 新建项目按[项目编排 Skill](../../fasim-project-motion-generation/SKILL.md)验证动作。核对[手册第 7 节](../../../../docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)的布局和 Judge 报告，区分编排独立执行与 SDG 发起编排。
-3. 对能由 SDG 启动的工作区，按[手册第 8 节](../../../../docs/SDG_HANDBOOK.md#8-联合测试二sdg-一键启动编排)运行 `doctor`、`motion --check` 和单轮测试。预检会导入 ROS 编排接口，服务在线、物体可达和实际动作需另外验证。由 HOME、开合爪和小移动开始，逐步覆盖完整任务。保留首条异常与控制器状态。
+3. 按[手册第 8 节](../../../../docs/SDG_HANDBOOK.md#8-联合测试二sdg-一键启动编排)运行 `doctor`、`motion --check` 和单轮测试。预检会导入 ROS 编排接口。对自包含项目，预检还通过 composer 注册表核对所选机器人文件、任务文件与场景。若报错，先检查实际编排版本以及 `default_scene` 是否存在于 `scene_presets`。服务在线、物体可达和实际动作需另外验证。由 HOME、开合爪和小移动开始，逐步覆盖完整任务。保留首条异常与控制器状态。
 
 故障按顺序排查：
 
@@ -52,7 +58,7 @@ G1D 参考：`/World/G1D`，WBC `mobile_base_tcp`，底盘可参与规划；试�
 
 1. 场景处于干净初始状态，保存并验证随机化快照；小范围随机化后确认物体落稳、无穿透、可达。
 2. `capture --preset smoke` → `status` → `stop`。先确认头相机和关节数据。smoke 不包含完整末端/物体，不能拿它验收任务成功。
-3. 对通过启动预检的任务，恢复初态 → `capture --preset act_train` → `motion` → 等待收尾 → `stop`，保留真实 session 目录。新布局可先独立做手动采集质检，注明尚未验证一键启动。
+3. 对通过启动预检的任务，恢复初态 → `capture --preset act_train` → `motion` → 等待收尾 → `stop`，保留真实 session 目录。核对单轮和批量入口选择的机器人、任务与场景预设。
 4. `info <session>`、`pack <session> --robot ...`、`diag <session>/episode.npz`、`shots <session> --segment`。看图像是否更新、DOF/数据维度、NaN、TCP/物体位姿、时间戳、成功标记。
 5. 经菜单做关节/末端回放；确认驱动归属，不与编排同时写目标。回放显示轨迹不等于重新抓取必然成功。
 6. `auto --robot ... --task ... --rounds 2 --no-export --dry-run` 后再运行去掉 dry-run 的命令。检查初态恢复、随机化、失败识别、归位和每轮样本完整性。

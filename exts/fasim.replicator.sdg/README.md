@@ -14,7 +14,7 @@
 
 ## 快速开始
 
-下列一键操作针对现有参考工作区。新项目按[项目编排 Skill](../../.agents/skills/fasim-project-motion-generation/SKILL.md)组织并独立验证。接入前先查[工作区限制和 Judge 验收](../../docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)。
+一键编排和一键采集支持存量工作区及自包含项目根目录。新项目按[项目编排 Skill](../../.agents/skills/fasim-project-motion-generation/SKILL.md)组织并独立验证。[W2 叶片示例](configs/fiveages_w2/tasks/siemens_transfer_blade.yaml)按项目任务键绑定，启用 `motion.require_judge` 后自动采集会核对本轮报告及独立放置判据。接入前先查[工作区绑定和 Judge 验收](../../docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)。
 
 新机按[手册第 1、2 节](../../docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)获取本分支及配套编排环境，初始化父仓指定的资产提交。W2 另需 robots 内的 Gen2。复现任务时跳过 FaSim 菜单 1、2。
 
@@ -128,7 +128,7 @@ cp configs/unitree_g1d/robot.yaml configs/<new_robot>/robot.yaml
 $EDITOR configs/<new_robot>/tasks/<new_task>.yaml
 ```
 
-用任务 YAML 的 `motion.workspace`、`motion.robot` 和 `motion.task` 指向项目编排，先检查 composer 注册的技能。内置判据包括插管和 [placement_sequence](../../docs/sdg/SDG_PLACEMENT_COMPLETION.md)。其他任务须确认评估语义，必要时采用人工验收。
+新项目的 `motion.workspace` 指向项目根，`motion.robot` 对应 `env/<Brand>/robot.yaml` 的 `key`，`motion.task` 对应 `task_configs/<robot_key>/` 内的任务键。同名任务按机器人区分。`motion.scene` 可覆盖任务默认预设，CLI 的 `--scene` 优先。先运行 `motion --check` 验证实际编排环境中的绑定。内置判据包括插管和 [placement_sequence](../../docs/sdg/SDG_PLACEMENT_COMPLETION.md)。其他任务须确认评估语义，必要时采用人工验收。
 
 若目录下只有一个候选，`sdg.sh` 会自动选中；有多个才问。
 

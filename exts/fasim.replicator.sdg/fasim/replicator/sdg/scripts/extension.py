@@ -157,7 +157,10 @@ def _dispatch(req: dict) -> dict:
             req.pop("cmd", None)
             res = lc.arm_capture(**req)
             if not res:
-                return {"ok": False, "error": "已在采集中，先 stop"}
+                reason = "已在采集中，先 stop" if lc._S.get("armed") else (
+                    lc._S.get("arm_error") or "采集初始化失败，请检查 Isaac 日志及采集配置"
+                )
+                return {"ok": False, "error": reason}
             return {"ok": True, **res}
 
         if verb == "stop":

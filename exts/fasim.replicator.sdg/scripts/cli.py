@@ -246,6 +246,9 @@ def _request(payload: dict, timeout: float = 30.0) -> dict:
             "error": "扩展响应超时（Isaac 可能卡住/主循环被阻塞）。\n"
                      "        若长时间无响应，看 Isaac 终端是否已崩溃，必要时重启。",
         }
+    except PermissionError as exc:
+        return {"ok": False, "kind": "permission",
+                "error": f"当前进程无权访问采集 socket {path}，请检查目录、用户或沙箱权限。{exc}"}
     except OSError as exc:
         return {
             "ok": False,
@@ -547,6 +550,8 @@ def cmd_capture(args: argparse.Namespace) -> int:
         return 1
     _log(f"已开始采集 → {resp['out']}")
     _log(f"  相机 {resp['cameras']}  every={resp['every']}")
+    if resp.get("completion_skipped"):
+        _log(resp["completion_skipped"])
     _print_next_step(resp.get("out", ""))
     return 0
 
@@ -649,6 +654,7 @@ def cmd_motion(args: argparse.Namespace) -> int:
 
     ok, info = ml.preflight(
         check_runtime=True,
+        scene=args.scene,
         repo_arg=getattr(args, "repo", "") or "",
         robot_key=robot,
         task_key=task,
@@ -660,6 +666,7 @@ def cmd_motion(args: argparse.Namespace) -> int:
          f"→ {info['robot']}/{info['task_key']}")
     _log(f"  仓库 {info['repo']}")
     _log(f"  工作区 {info['workspace']}")
+    _log(f"  场景预设 {info['scene']}")
     if info.get("activate"):
         _log(f"  venv {info['activate']}")
     else:
@@ -683,7 +690,7 @@ def cmd_motion(args: argparse.Namespace) -> int:
         repo_arg=getattr(args, "repo", "") or "",
         robot_key=robot,
         task_key=task,
-        scene=str(getattr(args, "scene", "") or "default"),
+        scene=info["scene"],
         background=bool(getattr(args, "background", False)),
         log_path=str(getattr(args, "log", "") or ""),
     )
@@ -715,10 +722,10 @@ def cmd_auto(args: argparse.Namespace) -> int:
         return 2
     _log("   Isaac 扩展就绪")
 
-    ok, info = ml.preflight(robot_key=robot, task_key=task, check_runtime=True)
+    ok, info = ml.preflight(robot_key=robot, task_key=task, scene=args.scene, check_runtime=True)
     if not ok:
         return 2
-    _log(f"   编排 {info['robot']}/{info['task_key']}")
+    _log(f"   编排 {info['robot']}/{info['task_key']}  场景预设 {info['scene']}")
     _log(f"   工作区 {info['workspace']}")
 
     try:
@@ -749,7 +756,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
         robot_key=robot,
         task_key=task,
         rounds=rounds,
-        scene=str(getattr(args, "scene", "") or "default"),
+        scene=info["scene"],
         every=int(getattr(args, "every", 10) or 10),
         camera=str(getattr(args, "camera", "") or "all"),
         head_sec=float(getattr(args, "head", 2.0)),
@@ -2552,7 +2559,7 @@ def build_parser():
     mo = sub.add_parser("motion", help="一键起编排（motion-generation 跑一遍任务）")
     mo.add_argument("--robot", default="", help="机器人 key（默认用上次采集的）")
     mo.add_argument("--task", default="", help="任务 key（默认用上次采集的）")
-    mo.add_argument("--scene", default="default", help="编排的场景预设（默认 default）")
+    mo.add_argument("--scene", default="", help="覆盖 motion.scene 或编排任务默认场景")
     mo.add_argument("--repo", default="", help="编排仓库路径（默认 ~/lerobot_ros2）")
     mo.add_argument("--background", "-b", action="store_true",
                     help="后台跑，立即返回（日志默认 /tmp/motion_generation.log）")
@@ -2565,7 +2572,7 @@ def build_parser():
     ac.add_argument("--robot", default="", help="机器人 key")
     ac.add_argument("--task", default="", help="任务 key")
     ac.add_argument("--rounds", type=int, default=1, help="跑几轮（每轮重新随机化）")
-    ac.add_argument("--scene", default="default", help="编排的场景预设")
+    ac.add_argument("--scene", default="", help="覆盖 motion.scene 或编排任务默认场景")
     ac.add_argument("--every", type=int, default=10, help="每 N 个物理步采一帧")
     ac.add_argument("--camera", default="all", help="相机（all 或逗号分隔名字）")
     ac.add_argument("--head", type=float, default=2.0,

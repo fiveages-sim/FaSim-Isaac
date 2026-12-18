@@ -802,6 +802,7 @@ def menu_auto(robot: str, task: str, state: dict) -> None:
         return
 
     print(f"  任务        {info['sdg_robot']}/{info['sdg_task']} → {info['robot']}/{info['task_key']}")
+    print(f"  场景预设    {info['scene']}")
     print(f"  数据目录    {DIM}{ctx['data_dir']}{NC}")
     if ctx["has_randomize"]:
         snap = "已存在" if ctx["snapshot_file"].is_file() else "将自动记录"
@@ -835,6 +836,7 @@ def menu_auto(robot: str, task: str, state: dict) -> None:
     results = auto_collect.run_batch(
         robot_key=robot,
         task_key=task,
+        scene=info["scene"],
         rounds=rounds,
         every=settings.get("every", 10),
         camera=settings.get("camera", "all"),
@@ -881,6 +883,7 @@ def menu_motion(robot: str, task: str, state: dict) -> None:
     print(f"  编排任务    {info['robot']}/{info['task_key']}")
     print(f"  仓库        {DIM}{info['repo']}{NC}")
     print(f"  工作区      {DIM}{info['workspace']}{NC}")
+    print(f"  场景预设    {info['scene']}")
     if info.get("activate"):
         print(f"  venv        {DIM}{info['activate']}{NC}")
     else:
@@ -893,7 +896,10 @@ def menu_motion(robot: str, task: str, state: dict) -> None:
     if st.get("ok") and st.get("armed"):
         print(f"{GREEN}  采集进行中（{st.get('frames',0)} 帧）—— 编排跑的动作会被采下来{NC}")
         dc = st.get("done_checker")
-        if dc:
+        if dc and dc.get("type") == "placement_sequence":
+            print(f"{DIM}    放置阶段 {dc.get('active_stage')} "
+                  f"({dc.get('streak', 0)}/{dc.get('required_streak')} 帧){NC}")
+        elif dc:
             print(f"{DIM}    完成判据: {dc['object']}→{dc['rack']} "
                   f"xy<{dc['xy_tol_mm']:.0f}mm dz<{dc['dz_inside_mm']}mm{NC}")
     else:
@@ -930,6 +936,7 @@ def menu_motion(robot: str, task: str, state: dict) -> None:
         rc = ml.run_motion(
             robot_key=robot,
             task_key=task,
+            scene=info["scene"],
             background=(sel == "bg"),
         )
         if sel == "bg":

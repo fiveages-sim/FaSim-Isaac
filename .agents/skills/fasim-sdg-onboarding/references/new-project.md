@@ -32,7 +32,7 @@
 
 ## 4. 验证项目和启动链路
 
-新项目按项目编排 Skill 第 5.1 节先做 P0/P1，再在隔离仿真做 P2。检查逐段 `report.json` 的 `checks`，尤其是同名技能重复触发或没有命中的规则。按[联合验收](integration.md)另做 A（资产与控制权）及 B（编排执行和 SDG 启动），分别记录结论。预检不支持的布局可单测编排，SDG 一键启动保持待适配。
+新项目按项目编排 Skill 第 5.1 节先做 P0/P1，再在隔离仿真做 P2。检查逐段 `report.json` 的 `checks`，尤其是同名技能重复触发或没有命中的规则。按[联合验收](integration.md)另做 A（资产与控制权）及 B（编排执行和 SDG 启动），分别记录结论。独立编排通过后，仍需在 SDG 使用的虚拟环境确认项目加载成功。
 
 使用抓取子 frame 或 `ee_tip` 前，按[手册第 3 节](../../../../docs/SDG_HANDBOOK.md)确认四个 Prim 服务各只有一个提供者，并试读实际属性。`fasim.ros2.nodes` 0.1.3 默认提供进程级服务。旧场景先核对 payload 和项目层。在 `be51947` 中，W2 已移除额外节点，Sinopec 单机 G1/G1D 在项目层断开继承节点的 `inputs:execIn`。G1D 仅设 `active = false` 曾在 Play 后仍暴露重复服务，须用实际 ROS 图验收。
 
@@ -66,7 +66,7 @@ Approach 残差大时，先对齐编排日志、`/fsm_state` 和控制器安全�
 
 创建 `exts/fasim.replicator.sdg/configs/<robot>/robot.yaml` 和 `tasks/<task>.yaml`；若机器人包已存在，只新增任务，避免覆盖其余项目共享参数。逐字段核对 articulation/base、DOF、夹爪、动态末端和偏移、planning URDF/TCP、相机、物体、随机化、capture_presets；细节见 [integration.md](integration.md)。
 
-对支持的布局按[手册第 7.3 节](../../../../docs/SDG_HANDBOOK.md#73-绑定到-sdg)填写 `motion`。预检失败时保留首条异常，先区分工作区发现、ROS 消息来源和运行环境问题，不在项目根增加兼容用的第二份机器人配置。
+按[手册第 7.3 节](../../../../docs/SDG_HANDBOOK.md#73-绑定到-sdg)填写 `motion`。新项目传项目根，存量工作区保留原路径。检查同名任务按机器人隔离。需要固定预设时设置 `motion.scene`，CLI `--scene` 优先。核对预设和 USD 是否匹配。预检失败时保留首条异常，先区分工作区发现、ROS 消息来源和运行环境问题，不在项目根增加兼容用的第二份机器人配置。
 
 **成功检测边界**：默认 done_when 保留原竖直插管几何判据；有序提起/放置/释放可选 `type: placement_sequence`，先读仓库 `docs/sdg/SDG_PLACEMENT_COMPLETION.md`。逐任务定义参考、容差、连续帧与实际夹爪/工具字段，录制随机化后的静态目标。中间阶段按顺序锁存，最终只看末尾连续帧；用“缺中间阶段、夹持悬空、最终掉落、缺字段”等负例验证。它不是任意抓放/开门的表达式引擎；超出能力时先报告缺口，不配置假 rack 或把进程退出0当成功。
 
@@ -83,7 +83,7 @@ Approach 残差大时，先对齐编排日志、`/fsm_state` 和控制器安全�
 
 W2 桌面接力案例及当前边界见 [W2 接入记录](../../../../docs/archive/w2/collection/W2_SDG_ONBOARDING_20261204.md)。注意 USD 的 Chassis/Pad 选择与 description xacro 默认值分别核对；`Pad=type1` 不自动证明运控 TCP 或碰撞包络匹配。项目 HOME 冒烟任务不能冒充完整任务注册到 SDG。
 
-若启动器支持该布局，调用 `sdg.sh motion --robot ... --task ... --check` 验证绑定，通过后在菜单中选择机器人→任务→新建批次，检查显示的 workspace 和输出位置。按 smoke、完整采集项、一轮任务、两轮一键采集（成功检测适用时）、pack/diag 顺序验收。数据位置为 `<data-root>/<robot>/<task>/<batch>/{raw,npz,lerobot}`。FK 使用会话内模型快照；世界系基座反解是标签构造，不是 world 保持控制。
+调用 `sdg.sh motion --robot ... --task ... --check` 验证绑定，通过后在菜单中选择机器人→任务→新建批次，检查显示的 workspace 和输出位置。按 smoke、完整采集项、一轮任务、两轮一键采集（成功检测适用时）、pack/diag 顺序验收。数据位置为 `<data-root>/<robot>/<task>/<batch>/{raw,npz,lerobot}`。FK 使用会话内模型快照；世界系基座反解是标签构造，不是 world 保持控制。
 
 ## 6. 为新对话留下交付状态
 

@@ -12,6 +12,11 @@ import numpy as np
 from .randomization_v2 import _keys, _number, _integer, _vec, _q, multiply, rotate
 
 
+_AXES = {sign + name: direction * axis
+         for name, axis in zip("xyz", np.eye(3))
+         for sign, direction in (("+", 1), ("-", -1))}
+
+
 def _pose(payload, prefix):
     return _vec(payload[prefix+'_pos'], 3, prefix), _q(payload[prefix+'_quat'])
 
@@ -49,7 +54,8 @@ class PlacementSequenceChecker:
         self.rules = stages + [cfg['final']]
         ids = set()
         for rule in self.rules:
-            _keys(rule, {'id', 'reference', 'z_range', 'xy_tol_m', 'max_tilt_deg', 'yaw_tol_deg',
+            _keys(rule, {'id', 'reference', 'z_range', 'target_xy_m', 'xy_tol_m',
+                         'up_axis', 'max_tilt_deg', 'yaw_tol_deg',
                          'yaw_symmetry_deg', 'max_speed_m_s', 'max_angular_speed_deg_s',
                          'tools', 'consecutive_frames'}, 'placement rule')
             for key in ('id', 'reference'):
@@ -58,6 +64,17 @@ class PlacementSequenceChecker:
             if rule['id'] in ids:
                 raise ValueError('Duplicate stage id')
             ids.add(rule['id'])
+            if 'target_xy_m' in rule:
+                _vec(rule['target_xy_m'], 2, 'target_xy_m')
+                if 'xy_tol_m' not in rule:
+                    raise ValueError('target_xy_m requires xy_tol_m')
+            axis = rule.get('up_axis', '+z')
+            if not isinstance(axis, str) or axis not in _AXES:
+                raise ValueError('up_axis must be one of +x, -x, +y, -y, +z, -z')
+            if 'up_axis' in rule and 'max_tilt_deg' not in rule:
+                raise ValueError('up_axis requires max_tilt_deg')
+            if axis in ('+x', '-x') and 'yaw_tol_deg' in rule:
+                raise ValueError('Cannot measure yaw of local X when X is vertical')
             z = _vec(rule['z_range'], 2, 'z_range')
             if z[0] > z[1]:
                 raise ValueError('z_range minimum exceeds maximum')
@@ -101,13 +118,14 @@ class PlacementSequenceChecker:
         rp, rq = _pose(payload, 'obj/'+rule['reference'])
         relative = rotate(_inverse(rq), pos-rp)
         orientation = multiply(_inverse(rq), quat)
-        up = rotate(orientation, [0, 0, 1])
+        up = rotate(orientation, _AXES[rule.get('up_axis', '+z')])
         forward = rotate(orientation, [1, 0, 0])
         tilt = math.degrees(math.acos(float(np.clip(up[2], -1, 1))))
         yaw = math.degrees(math.atan2(forward[1], forward[0]))
         period = float(rule.get('yaw_symmetry_deg', 360))
         yaw_error = abs((yaw+period/2) % period-period/2)
-        metrics = {'xy_m': float(np.linalg.norm(relative[:2])), 'z_m': float(relative[2]),
+        error_xy = relative[:2] - rule.get('target_xy_m', [0., 0.])
+        metrics = {'xy_m': float(np.linalg.norm(error_xy)), 'z_m': float(relative[2]),
                    'tilt_deg': tilt, 'yaw_error_deg': yaw_error,
                    'speed_m_s': speed, 'angular_speed_deg_s': angular_speed, 'tools': {}}
         passed = rule['z_range'][0] <= relative[2] <= rule['z_range'][1]

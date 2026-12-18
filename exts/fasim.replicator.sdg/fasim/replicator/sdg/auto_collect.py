@@ -253,8 +253,30 @@ def start_capture(robot_key: str, task_key: str, out_dir: str, every: int = 10,
     return True, actual
 
 
-def run_orchestration(robot_key: str, task_key: str, scene: str = "default",
-                      motion_launch_mod=None, log_path: str = "") -> int:
+def _judge_result(directory: Path, binding: dict) -> dict:
+    """Check the report from this episode without importing ROS or composer."""
+    paths = list(directory.glob("*/report.json"))
+    if len(paths) != 1:
+        return {"ok": False, "error": f"expected one report, found {len(paths)}"}
+    try:
+        report = json.loads(paths[0].read_text(encoding="utf-8"))
+        if not isinstance(report, dict) or any(report.get(k) != binding[k] for k in ("task_key", "scene")):
+            raise ValueError("Judge task or scene mismatch")
+        checks = report.get("checks")
+        if not isinstance(checks, list) or not checks or not all(isinstance(c, dict) for c in checks):
+            raise ValueError("missing or malformed Judge checks")
+        passed = {c.get("phase") for c in checks if c.get("status") == "PASS"}
+        missing = sorted(set(binding["judge_phases"]) - passed)
+        ok = (report.get("status") == "PASS" and not report.get("execution_error")
+              and not missing and all(c.get("status") == "PASS" for c in checks))
+        return {"ok": ok, "report": str(paths[0].relative_to(directory.parent)),
+                "status": report.get("status"), "missing_pass": missing}
+    except (ValueError, OSError, TypeError) as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def run_orchestration(robot_key: str, task_key: str, scene: str = "",
+                      motion_launch_mod=None, log_path: str = "", judge_dir: Path | None = None) -> int:
     """跑一遍编排（子进程，阻塞到结束）。返回退出码。"""
     if motion_launch_mod is None:
         from fasim.replicator.sdg import motion_launch as motion_launch_mod
@@ -266,6 +288,7 @@ def run_orchestration(robot_key: str, task_key: str, scene: str = "default",
         scene=scene,
         background=False,
         log_path=log_path,
+        **({"extra_args": ["--diag-dir", str(judge_dir)]} if judge_dir else {}),
     )
 
 
@@ -680,7 +703,7 @@ def run_round(
     *,
     robot_key: str,
     task_key: str,
-    scene: str = "default",
+    scene: str = "",
     every: int = 10,
     camera: str = "all",
     head_sec: float = 2.0,
@@ -709,8 +732,14 @@ def run_round(
     }
 
     # ---- 0. 任务上下文 ----
+    judge_binding = None
     try:
         ctx = _resolve_task_ctx(robot_key, task_key)
+        if getattr(ctx.get("cfg"), "motion", {}).get("require_judge"):
+            from .motion_launch import preflight
+            valid, judge_binding = preflight(robot_key=robot_key, task_key=task_key, scene=scene)
+            if not valid:
+                raise ValueError(judge_binding.get("error", "Judge preflight failed"))
     except Exception as exc:  # noqa: BLE001
         _log(f"ERROR 读任务配置失败: {exc}")
         summary["failed_at"] = "load_config"
@@ -723,6 +752,11 @@ def run_round(
         runtime.next_run_dir(robot_key, task_key)
     )
     summary["out_dir"] = target_out
+    # Refuse reused evidence before touching the layout or the recorder.
+    if judge_binding and (Path(target_out).expanduser() / "judge").exists():
+        summary.update(failed_at="judge_output", error=f"Judge output already exists in {target_out}")
+        _log(f"ERROR {summary['error']}")
+        return summary
 
     layout_result = {}
     # ---- 1. 快照 ----
@@ -767,7 +801,8 @@ def run_round(
     # ---- 4. 跑编排 ----
     _log("[4/5] 跑编排")
     summary["motion_log"] = str(Path(actual_out) / "motion.log")
-    rc = run_orchestration(robot_key, task_key, scene=scene, log_path=summary["motion_log"])
+    judge_dir = Path(actual_out).resolve() / "judge" if judge_binding else None
+    rc = run_orchestration(robot_key, task_key, scene=scene, log_path=summary["motion_log"], judge_dir=judge_dir)
     summary["motion_rc"] = rc
     summary["interrupted"] = rc in (130, -2)
     if rc != 0:
@@ -805,6 +840,10 @@ def run_round(
     # is a label, never a request for extra motion, scene reset or batch abort.
     summary["motion_completed"] = rc == 0
     task_ok = task_ok and summary["motion_completed"]
+    if judge_binding:
+        summary["judge"] = _judge_result(judge_dir, judge_binding)
+        _log(f"   Judge: {summary['judge']}")
+        task_ok = task_ok and summary["judge"]["ok"]
 
     summary["task_success"] = bool(summary["frames"] > 0 and task_ok)
     if summary["frames"] > 0 and not task_ok:
@@ -856,7 +895,7 @@ def run_batch(
     robot_key: str,
     task_key: str,
     rounds: int = 1,
-    scene: str = "default",
+    scene: str = "",
     every: int = 10,
     camera: str = "all",
     head_sec: float = 2.0,

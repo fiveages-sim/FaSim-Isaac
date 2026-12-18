@@ -10,7 +10,7 @@ description: 在 FaSim-Isaac 中部署 SDG、把已有仿真项目绑定到采�
 ## 先分清接入范围
 
 - 需要新建项目、编写动作或验证抓放时，先用[项目编排 Skill](../fasim-project-motion-generation/SKILL.md)。交接项目根、机器人键、任务键、场景、物体和各阶段报告。内部节点未就绪时查[运控启动 Skill](../fasim-ros2-control-launch/SKILL.md)。
-- 需要 SDG 时，按[手册第 7 节](../../../docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)区分项目布局。新项目使用自包含目录。当前 SDG 启动器仅按旧接口预检显式工作区，无法直接启动新布局。遇到此限制，分别交付独立编排和 SDG 采集检查结果，不为通过预检引入旧接口。
+- 需要 SDG 时，按[手册第 7 节](../../../docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)区分项目布局。新项目的 `motion.workspace` 直接指向项目根。按 `env/<Brand>/robot.yaml` 的 `key` 选择机器人，再核对 `task_configs/<robot_key>/` 下的任务或任务链。确认编排虚拟环境实际加载了支持自包含项目的 composer。
 - 仅验证既有 G1、G1D、W2 任务时保留实际资产和工作区，直接核对运行环境与任务映射。不要为一次回归迁移项目。
 
 ## 盘点与安装
@@ -44,7 +44,7 @@ python3 .agents/skills/fasim-sdg-onboarding/scripts/inspect_env.py \
 ## 按目标验收
 
 1. **资产与控制权**。用 `run.sh` 选择 Newton 入口与 `newton-physx`，确认切到 PhysX 后再加载场景。G1 先接站立策略，G1D 和 W2 直接 Play。`ROS=fiveages` 对应内部控制器，避免重复启动外部 controller manager。核对控制器、TF、相机、TCP 和夹爪。描述包更新后核对 USD 与 planning URDF 的安装点。
-2. **编排与绑定**。按布局核对 SDG 任务的 `motion` 映射。对支持的项目运行 `motion --check --robot <robot> --task <task>`，通过后再测动作。保留 `--no-reset --no-ensure-ros2-stack`。新项目分别记录 P0/P1、P2 和 Judge 各阶段结果，检查报告是否缺项。不可用的工具或未覆盖的步骤记为未验证。
+2. **编排与绑定**。按布局核对 SDG 任务的 `motion` 映射。运行 `motion --check --robot <robot> --task <task>`，检查最终场景预设和工作区后再测动作。保留 `--no-reset --no-ensure-ros2-stack`。新项目分别记录 P0/P1、P2 和 Judge 各阶段结果，检查报告是否缺项。不可用的工具或未覆盖的步骤记为未验证。自包含项目可参考[Siemens 叶片单轮接入](../../../docs/SDG_HANDBOOK.md#73-绑定到-sdg)。启用 `motion.require_judge` 后，对照当轮报告、`done_when` 和自动采集的 `task_success`。
 3. **采集**。使用独立批次，先核对布局与物体初态，再测试完整采集。新任务按需要使用[随机化 v2](../../../docs/sdg/SDG_RANDOMIZATION_V2.md)。活动物体使用 `tracked_prims`，回合内固定的白框用 `static_prims`。区分退出码、[任务成功](../../../docs/sdg/SDG_PLACEMENT_COMPLETION.md)和数据质量。检查三路或实际配置的相机、关节、时间戳、末端和物体。复测失败布局时保持原阈值和采样目标。
 4. **导出与策略**。先区分实测关节、驱动目标 FK 和控制器上游 EE 参考，再核对[导出契约](../../../docs/sdg/SDG_EXPORT_CONTRACT.md)的夹爪端点、坐标变换和四元数。编排用 `.venv`，训练和导出用 `.venv-train`。分开报告离线验证、在线通信与实际任务成功。W2 有旧装配的 110 回合训练记录，完整策略仍未通过验收。
 

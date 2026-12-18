@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -485,6 +486,7 @@ def arm_capture(
         _log("已挂载，先调用 stop_capture()")
         return None
 
+    _S["arm_error"] = ""
     _log(f"live_capture 代码版本: {_code_stamp()}  (文件 mtime)")
 
     # robot_key / task_key 必须显式给（CLI 通过 socket 传）。不猜 —— 猜错会
@@ -530,6 +532,7 @@ def arm_capture(
     fail_marker = out / ".capture_failed.json"
 
     def _mark_failed(reason: str) -> None:
+        _S["arm_error"] = reason
         try:
             fail_marker.write_text(
                 json.dumps({"reason": reason, "at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -555,6 +558,7 @@ def arm_capture(
     if cam_sel:
         specs = _camera_specs(task, "" if cam_sel.lower() == "all" else cam_sel)
         if not specs:
+            _mark_failed("指定的相机都找不到")
             _log("ERROR 指定的相机都找不到")
             return None
         for spec in specs:
@@ -802,6 +806,15 @@ def arm_capture(
     # 所以这里显式检查并 WARN。
     done_checker = None
     done_cfg = dict(getattr(task, "done_when", None) or {})
+    # A manual subset (e.g. RGB + joints) deliberately omits some sources.
+    # Never downgrade automatic capture or mask a requested but missing prim.
+    completion_skipped = ""
+    if done_cfg.get("type") == "placement_sequence" and not evaluate_on_stop:
+        needs_tools = bool(done_cfg.get("tools"))
+        if not record_objects or (needs_tools and not (record_ee and record_joints)):
+            completion_skipped = "手动采集未选择判定所需的全部数据，本轮不评估任务成功"
+            _log(completion_skipped)
+            done_cfg = {}
     if done_cfg and evaluate_on_stop:
         done_cfg.update(evaluate_on_stop=True, stop_on_complete=False)
     if done_cfg.get("type") == "placement_sequence":
@@ -842,8 +855,6 @@ def arm_capture(
                      + ("，命中即停" if done_checker.stop_on_complete else "，仅标注"))
             except Exception as exc:  # noqa: BLE001
                 _log(f"WARN done_when 配置无效，完成检测禁用: {exc}")
-
-    import time
 
     # ===================== 物理步频：设定值 vs 实际值 =====================
     #
@@ -1279,7 +1290,9 @@ def arm_capture(
         fail_marker.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001
         pass
-    return {"out": str(out), "cameras": [c["name"] for c in _S["cameras"]], "every": _S["every"]}
+    _S["arm_error"] = ""
+    return {"out": str(out), "cameras": [c["name"] for c in _S["cameras"]], "every": _S["every"],
+            "completion_skipped": completion_skipped}
 
 
 def _stop_reason() -> str:

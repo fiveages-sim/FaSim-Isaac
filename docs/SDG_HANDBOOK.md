@@ -27,7 +27,7 @@
 | 新对话通过 skill 接入已有新场景 | 0.1，按配置工作流推进 |
 | 新机器人资产、description、内部运控 | 3—5 |
 | 注册 SDG 任务、选择机器人／任务／批次 | 6 |
-| 项目编排、Judge 验证与 SDG 一键启动限制 | 7—8 |
+| 项目编排、Judge 验证与 SDG 一键启动 | 7—8 |
 | 手动采集、一键采集、随机化、质检和回放 | 9 |
 | 批量处理、删除 run／批次 | 9.4 |
 | 导出与检查 LeRobot 数据 | 10 |
@@ -487,7 +487,7 @@ cd ~/FaSim-Isaac
 
 | 项目类型 | composer 工作区与机器人来源 | SDG 一键编排和一键采集 |
 |---|---|---|
-| 新建自包含项目 | 项目根目录，`env/<Brand>/robot.yaml` 的 `key` 决定机器人 | 当前启动预检尚不支持，先独立验证 |
+| 新建自包含项目 | 项目根目录，`env/<Brand>/robot.yaml` 的 `key` 决定机器人 | 使用支持自包含项目的 composer，按第 7.3 节绑定项目根 |
 | 已有 G1、G1D、W2 参考任务 | 项目下的 `motion/<型号>/`，根 `robot.yaml` 通过 `extends` 复用旧接口 | 使用已有映射，按第 8 节预检 |
 
 新项目用 `env/<Brand>/default.usda` 和同目录的机器人配置，`default_env_scene` 相对项目根解析。根据配置内的 `key` 查 `task_configs/<robot_key>/*.yaml`，根据文件内的 `task_key` 选任务，物体及抓取点共用 `task_configs/.meta/objects/`。例如 `be51947` 的 Siemens 叶片项目中，`Anigon` 对应 `fiveages_w2`，任务之一是 `transfer_blade`。目录名、机器人键和任务键分别核实。新项目不依赖 `lerobot_ros2/examples`，不复制旧工作区或增加 `extends` 来绕过预检。
@@ -517,7 +517,40 @@ P0/P1 检查可达性、碰撞和抓取几何，保存预测状态。P2 用仿�
 
 SDG 在 `exts/fasim.replicator.sdg/configs/<robot_key>/robot.yaml` 配置采集对象，在同目录 `tasks/<sdg_task>.yaml` 注册采集任务。编排在项目内维护。SDG 的 `motion.workspace` 相对 FaSim 仓库根，`motion.robot` 和 `motion.task` 分别取编排机器人键和任务键。SDG 任务键可以不同。
 
-**现有的 [SDG 启动预检](../exts/fasim.replicator.sdg/fasim/replicator/sdg/motion_launch.py)** 要求显式工作区根下有 `env/` 和 `robot.yaml`，且 `extends` 等于编排机器人键。它在整个 `task_configs/` 下跳过 `.meta` 后查找唯一的 `task_key`。新布局即使填入项目根也会报 `project workspace needs robot.yaml and env/`。只改 YAML 或更换 composer 无法消除这一限制。记录待适配项，暂停一键流程。需要验证采集时可在独立编排通过后，按第 9 节先做手动 `capture` 和 `stop`，单独检查数据。
+**新项目示例**
+
+[Siemens 叶片采集配置](../exts/fasim.replicator.sdg/configs/fiveages_w2/tasks/siemens_transfer_blade.yaml)将 SDG 任务 `fiveages_w2/siemens_transfer_blade` 绑定到项目内的 `transfer_blade`，沿用项目的 `default` 预设。项目负责动作、导航和 Judge，SDG 负责记录、独立几何判定、质检和导出。
+
+```yaml
+scene_usda: environment/fa-project-usd/Siemens/2026-06 Wind Turbine Blade Detection/env/Anigon/sdg.usda
+motion:
+  workspace: environment/fa-project-usd/Siemens/2026-06 Wind Turbine Blade Detection
+  robot: fiveages_w2
+  task: transfer_blade
+  require_judge: true
+```
+
+- `motion.require_judge` 默认关闭。开启时使用有唯一命名 `judge.rules` 的单队列，保持自动报告开启，报告目录交给 SDG。自动采集核验本轮 `judge/*/report.json` 唯一、任务和场景匹配、无执行错误、总结果和所有检查均为 PASS 且覆盖全部规则名。缺项或 WARN 会阻止本轮自动导出。独立编排、手动采集和手动导出需自行核对，不能由手动导出反推任务通过。
+- `workspace` 填写项目根。按 `env/*/robot.yaml` 内的 `key` 唯一匹配机器人，然后在 `task_configs/<robot_key>/` 中按 `task_key` 查找任务或任务链。不同机型可以使用相同任务键。隐藏的 `.meta` 不参与任务匹配。已有的显式 `task_configs_dir` 按 composer 的路径规则解析。
+- 场景预设优先级为 CLI `--scene`、SDG `motion.scene`、编排 `default_scene`、首个 `scene_presets`。存量根目录 `extends` 工作区未指定时沿用 `default`。预设改变编排参数，切换 USD 仍需按第 2.2 节执行。确认实际打开的 USD 与 SDG 的 `scene_usda`、编排任务及机器人配置一致。
+- [启动预检](../exts/fasim.replicator.sdg/fasim/replicator/sdg/motion_launch.py)先检查路径、键和预设。对新项目，还在编排虚拟环境中调用 composer 的 `load_motion_entries`，核对实际选中的机器人文件、任务文件及场景。预检失败会阻止一键启动。多轮自动采集在批次开始前执行一次环境检查。两种入口都保留 `--no-reset --no-ensure-ros2-stack`。
+- 若提示缺少项目发现接口或要求额外的 `robots_root`，先核对第 2.3 节的 composer 提交、`.venv` 和实际导入路径。若提示 `unknown scene`，核对 `default_scene` 与 `scene_presets`。只有已确认任务语义时才显式指定有效预设，避免擅自切换目标。
+
+在扩展目录用实际注册的 SDG 键检查。独立验证环境可在当前终端设置 `LEROBOT_ROS2_DIR`，使编排与自动采集使用同一个仓库。第一条只读检查不要求 Isaac 在线，第二条还会检查 Isaac 连接及磁盘空间。
+
+```bash
+./scripts/sdg.sh motion --check --robot "$SDG_ROBOT" --task "$SDG_TASK"
+./scripts/sdg.sh auto --dry-run --rounds 1 --no-export --robot "$SDG_ROBOT" --task "$SDG_TASK"
+```
+
+**验证范围（2026-12-18）**　本机原有环境通过 G1、G1D、W2 的 `motion --check`。另用隔离的 composer `224f436` 和临时采集映射验证 21 组启动参数，覆盖三套存量任务、Siemens、Aimbo 和 Fiveages 搬箱项目。执行至 composer 解析任务链和场景后停止。Aimbo 的 `poc_navigate_bimanual_2box` 及其 `_rev` 版本默认值为不存在的 `two_box`，预检按预期拒绝，测试中临时指定 `two_box1` 复核。这组检查仅覆盖启动解析。
+
+**叶片单轮在线复现（2026-12-18）**　使用第 2.3 节的 composer `224f436`。先检查本机 W2 的规划 URDF。实测 `m6_ccs_description` 的双臂安装座 Y 为 ±68 mm，原 W2 资产为 ±62 mm。项目的 `env/Anigon/sdg.usda` 叠加 `default.usda`，同时对齐双臂初始位姿和固定关节锚点。若后续模型变化，先重新核对安装座与 FK。单独打开 `default.usda` 也可能完成任务，但在这套模型下左右 FK 各偏 6 mm。
+
+1. 按第 2.2 节启动 `newton-physx`，先切 PhysX，再打开上述 `sdg.usda` 并 Play。检查内置运控、Prim 服务和 Nav2 已就绪。编排预设 `default` 不会打开或重置 USD。
+2. 在扩展目录设置 `SDG_ROBOT=fiveages_w2` 和 `SDG_TASK=siemens_transfer_blade`，执行上面的预检。执行 `./scripts/sdg.sh motion --robot "$SDG_ROBOT" --task "$SDG_TASK"`，检查四项 Judge 和工作台放置结果。
+3. 恢复初始场景和导航状态后再执行 `./scripts/sdg.sh auto --rounds 1 --no-export --robot "$SDG_ROBOT" --task "$SDG_TASK"`。本例按固定布局验收，未验证跨轮自动复位。确认 `task_success`、报告和 `diag`，再按导出章节检查数据。
+4. 实测双手抓取、翻转、导航后持稳、放置均通过。三路 RGB-D 共 844 组，20 Hz，最终连续 123 帧通过几何判定。`ee_absolute_gripper` 导出和 LeRobot 加载通过，16 维动作仅含双臂 EE 和夹爪，复现移动段还需导航控制。
 
 **G1D 存量示例**
 
@@ -530,11 +563,11 @@ motion:
   task: pick_tube_full
 ```
 
-交付时分别报告编排进程退出码、Judge 阶段检查、SDG 任务结果和数据质量。SDG 不读取 Judge 报告来决定样本成功。试管任务使用插入几何判据，W2 的 [placement_sequence](sdg/SDG_PLACEMENT_COMPLETION.md) 按顺序记录中间放置并确认最终释放。无法表达的成功条件先人工验收，避免把进程正常退出当成自动成功。
+交付时分别报告编排进程退出码、Judge 阶段检查、SDG 任务结果和数据质量。自动采集要求编排正常结束、有有效帧，配置了 `done_when` 时还要求采集判据通过。仅显式开启 `motion.require_judge` 时追加报告验收。试管任务使用插入几何判据，W2 的 [placement_sequence](sdg/SDG_PLACEMENT_COMPLETION.md) 按顺序记录中间放置并确认最终释放。无法表达的成功条件先人工验收，避免把进程正常退出当成自动成功。
 
 ## 8. 联合测试二：SDG 一键启动编排
 
-以下示例针对第 7.3 节的存量工作区。先保证验收 A 通过。G1D 已 Play，运控 active，无其他编排或推理进程。`doctor` 和 `motion --check` 通过后再单独执行最后一条运动命令。
+以下以第 7.3 节的存量工作区为例，新项目换成对应的 SDG 键并按需指定场景。先保证验收 A 通过。G1D 已 Play，运控 active，无其他编排或推理进程。`doctor` 和 `motion --check` 通过后再单独执行最后一条运动命令。
 
 ```bash
 cd ~/FaSim-Isaac/exts/fasim.replicator.sdg

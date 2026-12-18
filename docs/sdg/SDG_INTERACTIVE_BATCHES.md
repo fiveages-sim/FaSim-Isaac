@@ -10,7 +10,7 @@
 ./exts/fasim.replicator.sdg/scripts/sdg.sh
 ```
 
-顺序是机器人 → 任务 → 批次 → 操作。任务通过 `exts/fasim.replicator.sdg/configs/<robot>/tasks/<task>.yaml` 注册，新增 YAML 后菜单自动发现，不需要改 Python。任务里的 `motion.workspace / robot / task` 绑定项目编排，`capture_presets` 定义统一采集项、相机、分辨率、深度和目标帧率。选择任务时显示当前绑定。任务 YAML 仍由开发者编写，菜单不生成机器人 prim 或编排 skill。
+顺序是机器人 → 任务 → 批次 → 操作。任务通过 `exts/fasim.replicator.sdg/configs/<robot>/tasks/<task>.yaml` 注册，新增 YAML 后菜单自动发现，不需要改 Python。任务里的 `motion.workspace / robot / task` 绑定项目编排，`capture_presets` 定义统一采集项、相机、分辨率、深度和目标帧率。选择任务时显示当前绑定。新项目填项目根，旧任务保留原工作区。菜单的一键编排和一键数采均显示最终场景预设。需要固定预设时填写 `motion.scene`。详见[手册的绑定示例](../SDG_HANDBOOK.md#73-绑定到-sdg)。任务 YAML 仍由开发者编写，菜单不生成机器人 prim 或编排 skill。
 
 新建批次时选择数据根、批次名、预设、采样间隔、默认轮数。目录如下：
 
