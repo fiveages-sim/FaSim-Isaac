@@ -192,6 +192,7 @@ def main() -> int:
         optional_exts = [
             "fasim.steering.nodes",
             "omni.physics.isaacsimready",
+            "fasim.replicator.sdg",
         ]
         if not args.headless:
             optional_exts.append("omni.kit.ui.actions")
@@ -303,6 +304,15 @@ def main() -> int:
             except Exception:
                 pass
 
+            sdg_sock_str = ""
+            try:
+                if ext_manager.is_extension_enabled("fasim.replicator.sdg"):
+                    from fasim.replicator.sdg import runtime as _sdg_runtime
+
+                    sdg_sock_str = str(_sdg_runtime.socket_path())
+            except Exception:
+                pass
+
             _write_ready_file(
                 ready_path,
                 {
@@ -313,6 +323,7 @@ def main() -> int:
                     "physics": args.physics,
                     "hide_ui": hide_ui_val,
                     "window_size": [int(args.window_width), int(args.window_height)],
+                    "sdg_socket": sdg_sock_str,
                 },
             )
             print("[FaSim] scene ready.", flush=True)

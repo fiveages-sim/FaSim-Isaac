@@ -96,6 +96,23 @@ def _robot_from_prim(prim_path: str) -> str:
     return ""
 
 
+def _ros_domain_id() -> str:
+    return os.environ.get("ROS_DOMAIN_ID", "0").strip() or "0"
+
+
+def _proc_ros_domain_id(pid: int) -> str | None:
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return None
+    for entry in raw.split(b"\0"):
+        if entry.startswith(b"ROS_DOMAIN_ID="):
+            val = entry.split(b"=", 1)[1].decode("utf-8", "replace").strip()
+            return val or "0"
+    return "0"
+
+
 def _bool_arg(value: object) -> str:
     return "true" if bool(value) else "false"
 
@@ -140,8 +157,13 @@ def _build_argv(db: og.Database) -> tuple[list[str], str]:
         argv.extend(shlex.split(extra))
 
     log_path = str(db.inputs.logFile or "").strip()
+    domain = _ros_domain_id()
     if log_path:
         log_path = os.path.expanduser(log_path)
+    elif domain != "0":
+        # Keep non-default isolated ROS_DOMAIN_ID sessions out of the shared project
+        # maps/ directory so concurrent headless runs never clobber GUI nav2.pid/log.
+        log_path = os.path.join(_DEFAULT_LOG_DIR, f"nav2_d{domain}.log")
     else:
         log_dir = os.path.dirname(map_path) if map_path else _DEFAULT_LOG_DIR
         log_path = os.path.join(log_dir or _DEFAULT_LOG_DIR, _DEFAULT_LOG_NAME)
@@ -149,8 +171,10 @@ def _build_argv(db: og.Database) -> tuple[list[str], str]:
 
 
 def _pid_file_path(log_path: str) -> str:
-    """PID file next to the log, so a later session can reap a leaked launch."""
-    return os.path.join(os.path.dirname(log_path) or _DEFAULT_LOG_DIR, _PID_FILE_NAME)
+    """PID file next to the log, namespaced by ``ROS_DOMAIN_ID`` when non-default."""
+    domain = _ros_domain_id()
+    pid_name = _PID_FILE_NAME if domain == "0" else f"nav2_d{domain}.pid"
+    return os.path.join(os.path.dirname(log_path) or _DEFAULT_LOG_DIR, pid_name)
 
 
 def _read_pid(path: str) -> int | None:
@@ -192,6 +216,14 @@ def _kill_stale_launch(pid_path: str) -> None:
         return
     if "navigation_isaac_gt.launch.py" not in command and "nav2" not in command:
         _unlink_quietly(pid_path)
+        return
+    proc_domain = _proc_ros_domain_id(pid)
+    my_domain = _ros_domain_id()
+    if proc_domain is not None and proc_domain != my_domain:
+        carb.log_warn(
+            f"NavigationLaunch: skipping pid={pid} owned by ROS_DOMAIN_ID={proc_domain} "
+            f"(current domain={my_domain})"
+        )
         return
 
     carb.log_warn(f"NavigationLaunch: killing stale Nav2 launch pid={pid} from a previous session")

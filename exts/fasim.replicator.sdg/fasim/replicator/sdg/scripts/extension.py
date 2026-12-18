@@ -129,9 +129,31 @@ def _dispatch(req: dict) -> dict:
         return {"ok": False, "error": "缺少 cmd"}
 
     try:
+        if verb.startswith("cinema_"):
+            from fasim.replicator.sdg import cinema_recorder as _cin
+
+            req.pop("cmd", None)
+            if verb == "cinema_record_start":
+                return _cin.start_record(**req)
+            if verb == "cinema_record_cue":
+                return _cin.record_cue(req)
+            if verb == "cinema_record_stop":
+                return _cin.stop_record()
+            if verb == "cinema_record_status":
+                return _cin.record_status()
+            if verb == "cinema_live_start":
+                return _cin.start_live(**req)
+            if verb == "cinema_live_cue":
+                return _cin.live_cue(req)
+            if verb == "cinema_live_stop":
+                return _cin.stop_live()
+            if verb == "cinema_live_status":
+                return {"ok": True, "active": bool(_cin._LIVE.get("active"))}
+            return {"ok": False, "error": f"未知运镜指令 {verb!r}"}
+
         lc = _ensure_capture()
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": f"加载采集模块失败: {exc}"}
+        return {"ok": False, "error": f"加载采集/运镜模块失败: {exc}"}
 
     try:
         if verb.startswith('observe_'):
@@ -338,7 +360,7 @@ def _dispatch(req: dict) -> dict:
             snap = rnd.save_snapshot(cfg, data_dir)
             return {"ok": True, "snapshot": snap}
 
-        return {"ok": False, "error": f"未知指令 {verb!r}（支持 start/stop/status/live*/randomize*）"}
+        return {"ok": False, "error": f"未知指令 {verb!r}（支持 start/stop/status/live*/randomize*/cinema_*）"}
     except Exception as exc:  # noqa: BLE001
         import traceback
 
@@ -401,7 +423,7 @@ def _pump_socket() -> None:
         conn = _SRV.get("conn")
         if conn is not None:
             try:
-                chunk = conn.recv(4096)
+                chunk = conn.recv(65536)
             except (BlockingIOError, InterruptedError):
                 return
             except OSError:
@@ -551,6 +573,15 @@ class PublicExtension(omni.ext.IExt):
         try:
             from fasim.replicator.sdg import inference_observation
             inference_observation.stop()
+        except Exception:
+            pass
+        try:
+            from fasim.replicator.sdg import cinema_recorder as _cin
+
+            if _cin._REC.get("active"):
+                _cin.stop_record()
+            if _cin._LIVE.get("active"):
+                _cin.stop_live()
         except Exception:
             pass
         try:

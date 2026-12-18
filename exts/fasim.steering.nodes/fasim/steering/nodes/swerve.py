@@ -79,6 +79,7 @@ class SwerveMemory:
         self.prev_pos_cmd = np.zeros(4)
         self.prev_vel_unscaled = np.zeros(4)
         self.steer_actual = np.zeros(4)
+        self.unwind_active = np.zeros(4, dtype=bool)
         self.has_prev_steer = False
         self.last_msg_count = -1
         self.since_msg = 0.0
@@ -253,18 +254,43 @@ def _compute_hold_steer(
     vel_cmd = np.zeros(4)
     stopped = abs(vx) < _SPEED_EPS and abs(vy) < _SPEED_EPS and abs(omega_cmd) < _SPEED_EPS
     max_abs = float(max_steer_angle)
-
+    # Per-wheel near-zero speed deadzone prevents an ICR-on-wheel singularity
+    # (ill-conditioned atan2 on 1-2 mm/s noise) from triggering a 180° flip that
+    # freezes all four wheels via min(aligns).
+    wheel_speed_eps = max(_SPEED_EPS, float(linear_deadband))
+    wheel_speeds = np.zeros(4)
+    wheel_angles = np.zeros(4)
     for i in range(4):
         x_i, y_i = wheels[i]
         vx_total = vx - omega * y_i
         vy_total = vy + omega * x_i
-        angle = np.arctan2(vy_total, vx_total)
-        speed = np.linalg.norm([vx_total, vy_total])
-        if stopped or speed < _SPEED_EPS:
+        wheel_angles[i] = np.arctan2(vy_total, vx_total)
+        wheel_speeds[i] = np.linalg.norm([vx_total, vy_total])
+    max_wheel_speed = float(np.max(wheel_speeds))
+    # A wheel whose speed is negligible relative to the chassis motion (ICR near
+    # that wheel pod) holds its steer rather than stalling the entire base.
+    icr_hold_eps = max(wheel_speed_eps, 0.08 * max_wheel_speed)
+
+    active_wheel = np.zeros(4, dtype=bool)
+    for i in range(4):
+        angle = float(wheel_angles[i])
+        speed = float(wheel_speeds[i])
+        if stopped or speed < icr_hold_eps:
             pos_cmd[i] = memory.steer_actual[i] if memory.has_prev_steer else 0.0
             vel_cmd[i] = 0.0
+            memory.unwind_active[i] = False
         else:
-            ref = memory.steer_actual[i] if memory.has_prev_steer else 0.0
+            active_wheel[i] = True
+            # While a wheel is actively unwinding from a ±max_abs wall flip, compare
+            # against the committed destination branch (prev_pos_cmd) rather than
+            # the in-transit steer_actual so 1-2 deg cmd_vel noise near ±max_abs
+            # cannot abort the flip and trap the chassis in a chattering deadlock.
+            if memory.has_prev_steer and memory.unwind_active[i]:
+                ref = memory.prev_pos_cmd[i]
+            elif memory.has_prev_steer:
+                ref = memory.steer_actual[i]
+            else:
+                ref = 0.0
             prev_sign = float(np.sign(memory.prev_vel_unscaled[i]))
             pos_cmd[i], vel_cmd[i] = _pick_steer_and_wheel_speed(
                 angle, speed, ref,
@@ -272,6 +298,14 @@ def _compute_hold_steer(
                 prev_sign=prev_sign,
                 max_abs=max_abs,
             )
+            if max_abs > 0.0 and memory.has_prev_steer:
+                jump = abs(pos_cmd[i] - memory.steer_actual[i])
+                if jump > 0.5 * np.pi:
+                    memory.unwind_active[i] = True
+                elif memory.unwind_active[i] and jump <= max(float(align_full), 0.25):
+                    memory.unwind_active[i] = False
+            else:
+                memory.unwind_active[i] = False
             if memory.has_prev_steer:
                 previous = memory.prev_vel_unscaled[i]
                 current = vel_cmd[i]
@@ -282,6 +316,22 @@ def _compute_hold_steer(
                     and flip_vel_scale < 1.0
                 ):
                     vel_cmd[i] *= flip_vel_scale
+
+    # Coordinated group-wall unwind: when any wheel is already forced to unwind
+    # across ±max_abs (temporarily slowing the chassis), proactively unwind any
+    # sibling wheel that is already near ±max_abs (> max_abs - 26 deg) on the
+    # same tick so all wheels pivot together instead of staggering sequential stops.
+    if max_abs > 0.0 and memory.has_prev_steer and np.any(memory.unwind_active):
+        sync_thresh = max(0.0, max_abs - 0.45)
+        for i in range(4):
+            if not active_wheel[i] or memory.unwind_active[i]:
+                continue
+            if abs(pos_cmd[i]) > sync_thresh and abs(memory.steer_actual[i]) > sync_thresh:
+                alt = _wrap_to_pi(pos_cmd[i] + np.pi)
+                if abs(alt) <= max_abs + 1e-9 and abs(alt) < abs(pos_cmd[i]) - 0.45:
+                    pos_cmd[i] = alt
+                    vel_cmd[i] = -vel_cmd[i]
+                    memory.unwind_active[i] = True
 
     ik_vel = vel_cmd.copy()
     slew = float(slew_rad_s)
@@ -294,11 +344,13 @@ def _compute_hold_steer(
                 np.clip(memory.steer_actual[i] + np.clip(err, -max_step, max_step), -max_abs, max_abs)
             )
             align_err = pos_cmd[i] - memory.steer_actual[i]
+            if memory.unwind_active[i] and abs(align_err) <= max(float(align_full), 0.25):
+                memory.unwind_active[i] = False
         else:
             err = _angle_diff(pos_cmd[i], memory.steer_actual[i])
             memory.steer_actual[i] = _wrap_to_pi(memory.steer_actual[i] + np.clip(err, -max_step, max_step))
             align_err = _angle_diff(pos_cmd[i], memory.steer_actual[i])
-        aligns[i] = _align_scale(align_err, float(align_full), float(align_zero))
+        aligns[i] = _align_scale(align_err, float(align_full), float(align_zero)) if active_wheel[i] else 1.0
     if stopped:
         vel_cmd[:] = 0.0
     else:
