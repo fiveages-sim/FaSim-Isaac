@@ -42,22 +42,37 @@ from .cinema_director import (
     load_cues_json,
 )
 
+TONEMAP_OPS: dict[str, int] = {
+    "clamp": 0,
+    "linear": 1,
+    "reinhard": 2,
+    "modified_reinhard": 3,
+    "hejl": 4,
+    "hable": 5,
+    "aces": 6,
+    "iray": 7,
+}
+
 QUALITY_PRESETS: dict[str, dict[str, Any]] = {
     "fast": {
         "rendermode": "RealTimePathTracing",
-        "subframes": 1,
-        "cut_subframes": 3,
+        "subframes": 2,
+        "cut_subframes": 4,
         "aa_op": 3,       # DLSS Quality
         "dlss_mode": 2,
         "pt_spp": 1,
+        "max_bounces": 4,
+        "indirect_diffuse": True,
     },
     "hd": {
         "rendermode": "RealTimePathTracing",
-        "subframes": 1,
-        "cut_subframes": 3,
+        "subframes": 6,   # 6 converged subframes eliminate temporal denoiser / DLAA jitter on moving objects
+        "cut_subframes": 8,
         "aa_op": 4,       # Native DLAA (full resolution, sharp edges & fine textures)
         "dlss_mode": 3,
         "pt_spp": 1,
+        "max_bounces": 6,
+        "indirect_diffuse": True,
     },
     "balanced": {
         "rendermode": "PathTracing",
@@ -65,23 +80,29 @@ QUALITY_PRESETS: dict[str, dict[str, Any]] = {
         "cut_subframes": 2,
         "aa_op": 4,
         "dlss_mode": 3,
-        "pt_spp": 4,
+        "pt_spp": 4,      # 8 spp total
+        "max_bounces": 6,
+        "denoiser_blend": 0.0,
     },
     "high": {
-        "rendermode": "PathTracing",
-        "subframes": 2,
-        "cut_subframes": 2,
-        "aa_op": 4,
-        "dlss_mode": 3,
-        "pt_spp": 8,
-    },
-    "ultra": {
         "rendermode": "PathTracing",
         "subframes": 4,
         "cut_subframes": 4,
         "aa_op": 4,
         "dlss_mode": 3,
-        "pt_spp": 8,
+        "pt_spp": 8,      # 32 spp total
+        "max_bounces": 8,
+        "denoiser_blend": 0.0,
+    },
+    "ultra": {
+        "rendermode": "PathTracing",
+        "subframes": 8,
+        "cut_subframes": 8,
+        "aa_op": 4,
+        "dlss_mode": 3,
+        "pt_spp": 8,      # 64 spp total
+        "max_bounces": 8,
+        "denoiser_blend": 0.0,
     },
 }
 
@@ -350,7 +371,29 @@ def _annot_to_rgb(data: Any) -> np.ndarray:
     return np.ascontiguousarray(arr[..., :3], dtype=np.uint8)
 
 
-def _set_usd_camera(stage: Any, cam_path: str, mat_np: np.ndarray, focal_length: float) -> None:
+def _build_vignette_mask(height: int, width: int, strength: float) -> np.ndarray | None:
+    """Precompute a smooth radial cosine-like optical vignette gain mask in ``[1-strength, 1]``."""
+    s = float(np.clip(strength, 0.0, 0.85))
+    if s <= 1e-6 or height <= 0 or width <= 0:
+        return None
+    yy, xx = np.ogrid[:height, :width]
+    nx = (xx - 0.5 * (width - 1)) / max(0.5 * width, 1.0)
+    ny = (yy - 0.5 * (height - 1)) / max(0.5 * height, 1.0)
+    r2 = np.clip(0.5 * (nx * nx + ny * ny), 0.0, 1.0)
+    # Smooth quartic falloff: flat in center, gentle optical roll-off at frame corners
+    gain = 1.0 - s * (r2 * r2)
+    return gain.astype(np.float32)[..., None]
+
+
+def _set_usd_camera(
+    stage: Any,
+    cam_path: str,
+    mat_np: np.ndarray,
+    focal_length: float,
+    *,
+    focus_distance: float | None = None,
+    f_stop_usd: float | None = None,
+) -> None:
     from pxr import Gf, UsdGeom
 
     prim = stage.GetPrimAtPath(cam_path)
@@ -358,6 +401,10 @@ def _set_usd_camera(stage: Any, cam_path: str, mat_np: np.ndarray, focal_length:
         return
     cam = UsdGeom.Camera(prim)
     cam.GetFocalLengthAttr().Set(float(focal_length))
+    if focus_distance is not None:
+        cam.GetFocusDistanceAttr().Set(float(focus_distance))
+    if f_stop_usd is not None:
+        cam.GetFStopAttr().Set(float(f_stop_usd))
     m = Gf.Matrix4d(
         float(mat_np[0, 0]), float(mat_np[0, 1]), float(mat_np[0, 2]), float(mat_np[0, 3]),
         float(mat_np[1, 0]), float(mat_np[1, 1]), float(mat_np[1, 2]), float(mat_np[1, 3]),
@@ -393,6 +440,72 @@ def _save_contact_sheet(images: list[tuple[str, Path]], out_path: Path) -> None:
     sheet.save(out_path)
 
 
+def _parse_variant_specs(specs: list[str] | None) -> dict[str, dict[str, str]]:
+    """Parse repeatable CLI ``/Prim/Path:VariantSet=Selection`` arguments."""
+    out: dict[str, dict[str, str]] = {}
+    for raw in specs or ():
+        s = str(raw).strip()
+        if not s:
+            continue
+        if ":" not in s or "=" not in s:
+            raise ValueError(
+                f"Invalid --variant {raw!r}; expected /Prim/Path:VariantSet=Selection "
+                "(e.g. /World/scene:background=warehouse)"
+            )
+        prim_path, rhs = s.split(":", 1)
+        vset, vsel = rhs.split("=", 1)
+        prim_path, vset, vsel = prim_path.strip(), vset.strip(), vsel.strip()
+        if not (prim_path and vset and vsel):
+            raise ValueError(f"Invalid --variant {raw!r}: empty component")
+        out.setdefault(prim_path, {})[vset] = vsel
+    return out
+
+
+def _mount_fasim_asset_root_payloads(stage: Any, app: Any, usd_ctx: Any) -> int:
+    """Resolve ``customData['fasim_asset_root_rel_path']`` payloads (e.g. warehouse background)
+    in headless Pass 2 where BehaviorScript extensions may not auto-fire on variant switches."""
+    from pxr import Sdf, Usd
+
+    to_mount: list[tuple[Any, str]] = []
+    for prim in stage.Traverse():
+        rel = prim.GetCustomDataByKey("fasim_asset_root_rel_path")
+        if isinstance(rel, str) and rel.strip():
+            to_mount.append((prim, rel.strip()))
+    if not to_mount:
+        return 0
+
+    try:
+        from isaacsim.storage.native import get_assets_root_path
+
+        root = str(get_assets_root_path() or "").strip()
+    except Exception as exc:  # noqa: BLE001
+        _log(f"WARN get_assets_root_path() failed: {exc}")
+        return 0
+    if not root:
+        _log("WARN get_assets_root_path() returned empty; cannot mount asset-root payloads")
+        return 0
+
+    mounted = 0
+    with Usd.EditContext(stage, stage.GetSessionLayer()):
+        for prim, rel in to_mount:
+            full = f"{root.rstrip('/')}/{rel.lstrip('/')}"
+            payloads = prim.GetPayloads()
+            payloads.ClearPayloads()
+            payloads.AddPayload(Sdf.Payload(full))
+            _log(f"Mounted asset-root payload: {prim.GetPath()} -> {full}")
+            mounted += 1
+
+    # Wait for newly mounted remote/local USD payloads & textures to finish loading
+    for _ in range(240):
+        app.update()
+        _, _, loading = usd_ctx.get_stage_loading_status()
+        if loading == 0:
+            break
+    for _ in range(12):
+        app.update()
+    return mounted
+
+
 def render_take(
     take_dir: str | Path,
     *,
@@ -410,6 +523,8 @@ def render_take(
     only_shot: str | None = None,
     no_pip: bool = False,
     no_subtitles: bool = False,
+    no_post: bool = False,
+    variant_overrides: dict[str, dict[str, str]] | None = None,
     preview_keyframes: str | Path | None = None,
     crf: int = 16,
 ) -> dict[str, Any]:
@@ -441,6 +556,11 @@ def render_take(
     eff_aa_op = int(preset.get("aa_op", 4))
     eff_dlss = int(preset.get("dlss_mode", 3))
     eff_pt_spp = int(preset.get("pt_spp", 1))
+    eff_max_bounces = int(preset.get("max_bounces", 6))
+    eff_indirect_diffuse = bool(preset.get("indirect_diffuse", True))
+    eff_denoiser_blend = float(preset.get("denoiser_blend", 0.0))
+    post_cfg = script.post_processing
+    post_active = bool(post_cfg.enabled and not no_post)
 
     eff_fps = max(1, int(fps or script.fps or 30))
     eff_w = int(width or script.resolution[0])
@@ -549,17 +669,36 @@ def render_take(
         if stage is None:
             raise RuntimeError("Stage is None after open_stage")
 
-        # Restore any recorded top-level variant selections (e.g. background=empty|warehouse)
-        for prim_path, vdict in (meta.get("variants") or {}).items():
+        # Merge variant selections: Pass 1 recorded < camera script YAML < CLI --variant overrides
+        merged_variants: dict[str, dict[str, str]] = {}
+        for src in (meta.get("variants") or {}, script.variants or {}, variant_overrides or {}):
+            if not isinstance(src, dict):
+                continue
+            for prim_path, vdict in src.items():
+                if isinstance(vdict, dict):
+                    merged_variants.setdefault(str(prim_path), {}).update(
+                        {str(k): str(v) for k, v in vdict.items()}
+                    )
+        for prim_path, vdict in merged_variants.items():
             prim = stage.GetPrimAtPath(prim_path)
-            if not prim or not prim.IsValid() or not isinstance(vdict, dict):
+            if not prim or not prim.IsValid():
+                _log(f"WARN Variant target prim not found: {prim_path}")
                 continue
             vsets = prim.GetVariantSets()
             for vname, vval in vdict.items():
                 if vsets.HasVariantSet(vname):
                     vsets.GetVariantSet(vname).SetVariantSelection(str(vval))
-        for _ in range(5):
+                    _log(f"Variant applied: {prim_path}:{vname} = {vval}")
+                else:
+                    _log(f"WARN VariantSet {vname!r} not found on {prim_path}")
+        for _ in range(10):
             app.update()
+        for _ in range(120):
+            app.update()
+            _, _, loading = usd_ctx.get_stage_loading_status()
+            if loading == 0:
+                break
+        _mount_fasim_asset_root_payloads(stage, app, usd_ctx)
 
         # Disable unused default Kit viewport so GPU only renders our cinema + PiP products
         try:
@@ -581,19 +720,75 @@ def render_take(
         if eff_rendermode == "PathTracing":
             settings.set("/rtx/pathtracing/spp", max(eff_pt_spp, 1))
             settings.set("/rtx/pathtracing/totalSpp", max(eff_pt_spp * eff_subframes, 1))
+            settings.set("/rtx/pathtracing/maxBounces", eff_max_bounces)
+            settings.set("/rtx/pathtracing/maxSpecularAndTransmissionBounces", eff_max_bounces)
+            settings.set("/rtx/pathtracing/fireflyFilter/enabled", True)
             settings.set("/rtx/pathtracing/optixDenoiser/enabled", True)
+            settings.set("/rtx/pathtracing/optixDenoiser/blendFactor", eff_denoiser_blend)
+        elif eff_rendermode == "RealTimePathTracing":
+            settings.set("/rtx/indirectDiffuse/enabled", eff_indirect_diffuse)
+            settings.set("/rtx/rtpt/maxBounces", eff_max_bounces)
+            settings.set("/rtx/rtpt/maxSpecularAndTransmissionBounces", eff_max_bounces)
+
+        # Configure optional cinematic optical post-processing (Tonemap, USD-Camera Auto-Focus DoF, FFT Bloom)
+        stage_mpu = float(UsdGeom.GetStageMetersPerUnit(stage) or 1.0)
+        # USD Camera focalLength/horizontalAperture use 0.1 * metersPerUnit while scripts author mm -> scale fStop by 100 * mpu
+        dof_fstop_scale = 100.0 * stage_mpu
+        dof_active = bool(post_active and post_cfg.dof_enabled)
+        vignette_mask = (
+            _build_vignette_mask(eff_h, eff_w, post_cfg.vignette_strength)
+            if (post_active and post_cfg.vignette_enabled)
+            else None
+        )
+        if post_active:
+            tm_op = TONEMAP_OPS.get(post_cfg.tonemap, 6)
+            settings.set("/rtx/post/tonemap/op", tm_op)
+            # PathTracing traces native physical thin-lens DoF directly from UsdGeom.Camera (zero Z-buffer halos);
+            # screen-space /rtx/post/dof/enabled is only needed for RealTimePathTracing / RaytracedLighting.
+            is_pt = eff_rendermode == "PathTracing"
+            settings.set("/rtx/post/dof/overrideEnabled", False)
+            settings.set("/rtx/post/dof/enabled", bool(dof_active and not is_pt))
+            # Kit 6.2 physical FFT lensFlares corrupts PathTracing HDR buffers into full-frame blur on high-nit scenes.
+            bloom_active = bool(post_cfg.bloom_enabled and not is_pt)
+            if bloom_active:
+                settings.set("/rtx/post/lensFlares/enabled", True)
+                settings.set("/rtx/post/lensFlares/physicalSettings", True)
+                settings.set("/rtx/post/lensFlares/energyConstrainingBlend", True)
+                settings.set("/rtx/post/lensFlares/flareScale", float(post_cfg.bloom_scale))
+                c_pt = float(post_cfg.bloom_cutoff)
+                settings.set("/rtx/post/lensFlares/cutoffPoint", (c_pt, c_pt, c_pt))
+            else:
+                settings.set("/rtx/post/lensFlares/enabled", False)
+            dof_mode = "raytraced" if is_pt else "post"
+            bloom_desc = (
+                f"{post_cfg.bloom_scale}"
+                if bloom_active
+                else ("off(pt-guard)" if post_cfg.bloom_enabled and is_pt else "off")
+            )
+            _log(
+                f"Post-FX enabled: tonemap={post_cfg.tonemap} "
+                f"dof={'f/' + f'{post_cfg.f_stop:g}({dof_mode})' if dof_active else 'off'} (mpu={stage_mpu:g}) "
+                f"bloom={bloom_desc} "
+                f"vignette={post_cfg.vignette_strength if vignette_mask is not None else 'off'}"
+            )
+        else:
+            settings.set("/rtx/post/dof/overrideEnabled", False)
+            settings.set("/rtx/post/dof/enabled", False)
+            settings.set("/rtx/post/lensFlares/enabled", False)
 
         # Build pose applier BEFORE touching any xforms
         applier = _StagePoseApplier(stage, track.paths)
         applier.prepare_ops()
         _log(f"Pose applier initialized: {applier.valid_count}/{len(track.paths)} prims bound")
 
-        # Define cinematic camera prim (ensure transform op exists outside ChangeBlock)
+        # Define cinematic camera prim (ensure transform & DoF attrs exist outside ChangeBlock)
         cam_path = script.camera_prim
         cam_prim = UsdGeom.Camera.Define(stage, cam_path)
         cam_prim.GetHorizontalApertureAttr().Set(float(script.horizontal_aperture))
         cam_prim.GetFocalLengthAttr().Set(float(script.default_focal_length))
         cam_prim.GetClippingRangeAttr().Set(Gf.Vec2f(*script.clipping_range))
+        cam_prim.GetFocusDistanceAttr().Set(2.0)
+        cam_prim.GetFStopAttr().Set(float(post_cfg.f_stop * dof_fstop_scale) if dof_active else 0.0)
         cam_xf = UsdGeom.Xformable(cam_prim)
         cam_xf.ClearXformOpOrder()
         cam_xf.AddTransformOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Matrix4d(1.0))
@@ -649,7 +844,15 @@ def render_take(
             applier.apply(track.sample_all(t0_sim))
             if plans:
                 ev0 = director.evaluate_frame(plans[0], track.sample_prim_pose, use_filter=False)
-                _set_usd_camera(stage, cam_path, ev0.world_matrix, ev0.focal_length)
+                fstop0 = (ev0.f_stop * dof_fstop_scale) if (dof_active and ev0.f_stop is not None) else 0.0
+                _set_usd_camera(
+                    stage,
+                    cam_path,
+                    ev0.world_matrix,
+                    ev0.focal_length,
+                    focus_distance=ev0.focus_distance if dof_active else None,
+                    f_stop_usd=fstop0 if dof_active else None,
+                )
         for _ in range(4):
             rep.orchestrator.step(rt_subframes=max(2, min(eff_cut_subframes, 4)), pause_timeline=True)
         director.reset_filters()
@@ -659,9 +862,7 @@ def render_take(
         eff_pip_border = max(0, int(round(script.pip.border_px * res_scale)))
         eff_sub_font = max(12, int(round(script.subtitles.font_size * res_scale)))
 
-        use_fast_app_update = (
-            eff_rendermode != "PathTracing" and eff_subframes == 1 and preview_keyframes is None
-        )
+        use_fast_app_update = eff_rendermode != "PathTracing" and preview_keyframes is None
 
         def _render_one(
             plan: RenderFramePlan,
@@ -671,9 +872,21 @@ def render_take(
         ) -> np.ndarray:
             tfs = track.sample_all(plan.sim_t)
             ev = director.evaluate_frame(plan, track.sample_prim_pose, use_filter=use_filter)
+            fstop_usd = (
+                (ev.f_stop * dof_fstop_scale)
+                if (dof_active and ev.f_stop is not None and ev.f_stop > 0.0)
+                else (0.0 if dof_active else None)
+            )
             with Sdf.ChangeBlock():
                 applier.apply(tfs)
-                _set_usd_camera(stage, cam_path, ev.world_matrix, ev.focal_length)
+                _set_usd_camera(
+                    stage,
+                    cam_path,
+                    ev.world_matrix,
+                    ev.focal_length,
+                    focus_distance=ev.focus_distance if dof_active else None,
+                    f_stop_usd=fstop_usd,
+                )
 
             active_annot = main_rgb
             created_override = False
@@ -682,13 +895,17 @@ def render_take(
                 if cand is not None:
                     active_annot = cand
 
-            if use_fast_app_update and not is_cut and not created_override:
-                app.update()
+            step_sf = eff_cut_subframes if (is_cut or created_override) else eff_subframes
+            if use_fast_app_update and not created_override:
+                for _ in range(max(1, step_sf)):
+                    app.update()
             else:
-                step_sf = eff_cut_subframes if (is_cut or created_override) else eff_subframes
-                rep.orchestrator.step(rt_subframes=step_sf, pause_timeline=True)
+                rep.orchestrator.step(rt_subframes=max(1, step_sf), pause_timeline=True)
 
             frame = _annot_to_rgb(active_annot.get_data())
+
+            if vignette_mask is not None and not ev.camera_prim_override:
+                frame = np.clip(frame.astype(np.float32) * vignette_mask, 0.0, 255.0).astype(np.uint8)
 
             if pip_rgb is not None and not ev.camera_prim_override:
                 p_rgb = _annot_to_rgb(pip_rgb.get_data())
@@ -894,7 +1111,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--quality",
         choices=tuple(QUALITY_PRESETS.keys()),
         default=None,
-        help="Render preset: fast (RTPT DLSS), hd (RTPT native DLAA), balanced (PT 8spp), high (PT 16spp), ultra (PT 32spp)",
+        help="Render preset: fast (RTPT 2sf DLSS), hd (RTPT 6sf native DLAA), balanced (PT 8spp), high (PT 32spp), ultra (PT 64spp)",
     )
     p.add_argument(
         "--rendermode",
@@ -910,6 +1127,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--shot", default=None, help="Render only the named shot")
     p.add_argument("--no-pip", action="store_true", help="Disable Picture-in-Picture overlay")
     p.add_argument("--no-subtitles", action="store_true", help="Disable stage title & sim-time HUD")
+    p.add_argument("--no-post", action="store_true", help="Disable cinematic optical post-processing (DoF/Bloom/Vignette)")
+    p.add_argument(
+        "--variant",
+        action="append",
+        default=None,
+        help="Override USD variant selection in Pass 2: /Prim/Path:VariantSet=Selection (repeatable, e.g. /World/scene:background=warehouse)",
+    )
     p.add_argument(
         "--preview-keyframes",
         nargs="?",
@@ -942,6 +1166,8 @@ def main(argv: list[str] | None = None) -> int:
         only_shot=args.shot,
         no_pip=args.no_pip,
         no_subtitles=args.no_subtitles,
+        no_post=args.no_post,
+        variant_overrides=_parse_variant_specs(args.variant),
         preview_keyframes=kf,
         crf=args.crf,
     )

@@ -440,8 +440,8 @@ class PostProcessingSpec:
     focus_offset_m: float = 0.0
     min_focus_m: float = 0.35
     bloom_enabled: bool = True
-    bloom_scale: float = 0.012
-    bloom_cutoff: float = 3.2
+    bloom_scale: float = 0.003
+    bloom_cutoff: float = 12.0
     vignette_enabled: bool = True
     vignette_strength: float = 0.14
 
@@ -473,15 +473,15 @@ class PostProcessingSpec:
 
         bloom_raw = raw.get("bloom")
         if isinstance(bloom_raw, bool):
-            bloom_enabled, bloom_scale, bloom_cutoff = bloom_raw, 0.012, 3.2
+            bloom_enabled, bloom_scale, bloom_cutoff = bloom_raw, 0.003, 12.0
         elif isinstance(bloom_raw, Mapping):
             bloom_enabled = bool(bloom_raw.get("enabled", True))
-            bloom_scale = max(0.0, float(bloom_raw.get("scale", 0.012) or 0.0))
-            bloom_cutoff = max(0.0, float(bloom_raw.get("cutoff", 3.2) or 0.0))
+            bloom_scale = max(0.0, float(bloom_raw.get("scale", 0.003) or 0.0))
+            bloom_cutoff = max(0.0, float(bloom_raw.get("cutoff", 12.0) or 0.0))
         else:
             bloom_enabled = bool(raw.get("bloom_enabled", True))
-            bloom_scale = max(0.0, float(raw.get("bloom_scale", 0.012) or 0.0))
-            bloom_cutoff = max(0.0, float(raw.get("bloom_cutoff", 3.2) or 0.0))
+            bloom_scale = max(0.0, float(raw.get("bloom_scale", 0.003) or 0.0))
+            bloom_cutoff = max(0.0, float(raw.get("bloom_cutoff", 12.0) or 0.0))
 
         vig_raw = raw.get("vignette")
         if isinstance(vig_raw, bool):
@@ -525,6 +525,7 @@ class CinemaScript:
     pip: PipSpec = field(default_factory=PipSpec)
     subtitles: SubtitleSpec = field(default_factory=SubtitleSpec)
     post_processing: PostProcessingSpec = field(default_factory=PostProcessingSpec)
+    variants: dict[str, dict[str, str]] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     shots: tuple[ShotSpec, ...] = ()
     extra_prims: tuple[str, ...] = ()
@@ -545,6 +546,12 @@ class CinemaScript:
         def_look = _as_vec3(d.get("default_look_at"), (0.4, 0.2, 1.05))
         aliases_raw = d.get("aliases") or {}
         aliases = {str(k): str(v) for k, v in aliases_raw.items()} if isinstance(aliases_raw, Mapping) else {}
+        variants_raw = d.get("variants") or {}
+        variants: dict[str, dict[str, str]] = {}
+        if isinstance(variants_raw, Mapping):
+            for ppath, vmap in variants_raw.items():
+                if isinstance(vmap, Mapping):
+                    variants[str(ppath).strip()] = {str(vk).strip(): str(vv).strip() for vk, vv in vmap.items()}
         shots_raw = d.get("shots") or []
         shots = tuple(ShotSpec.from_dict(s, i) for i, s in enumerate(shots_raw) if isinstance(s, Mapping))
         extra_prims = tuple(str(p).strip() for p in (d.get("extra_prims") or ()) if str(p).strip())
@@ -566,6 +573,7 @@ class CinemaScript:
             pip=PipSpec.from_any(d.get("pip")),
             subtitles=SubtitleSpec.from_any(d.get("subtitles")),
             post_processing=PostProcessingSpec.from_any(d.get("post_processing")),
+            variants=variants,
             aliases=aliases,
             shots=shots,
             extra_prims=extra_prims,

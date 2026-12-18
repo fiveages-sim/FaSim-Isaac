@@ -317,3 +317,96 @@ def test_arc_transition_exact_endpoints_direction_and_lift() -> None:
     assert math.hypot(ev_mid.eye[0] - 1.0, ev_mid.eye[1]) == pytest.approx(expected_r, abs=1e-6)
 
 
+def test_post_processing_spec_and_focus_fstop_blending() -> None:
+    script = CinemaScript.from_dict(
+        {
+            "fps": 20,
+            "post_processing": {
+                "enabled": True,
+                "tonemap": "aces",
+                "dof": {"enabled": True, "f_stop": 5.6, "focus_offset_m": 0.1, "min_focus_m": 0.4},
+                "bloom": {"enabled": True, "scale": 0.015, "cutoff": 3.0},
+                "vignette": {"enabled": True, "strength": 0.15},
+            },
+            "shots": [
+                {
+                    "name": "wide",
+                    "mode": "static",
+                    "trigger": {"block": "b1", "on": "pre"},
+                    "eye": [0.0, -3.0, 1.5],
+                    "look_at": [0.0, 0.0, 1.5],
+                    "f_stop": 8.0,
+                    "transition": "cut",
+                },
+                {
+                    "name": "closeup",
+                    "mode": "static",
+                    "trigger": {"block": "b2", "on": "pre"},
+                    "eye": [0.0, -1.0, 1.5],
+                    "look_at": [0.0, 0.0, 1.5],
+                    "f_stop": 4.0,
+                    "transition": {"type": "blend", "duration_sim_s": 2.0, "easing": "linear"},
+                },
+            ],
+        }
+    )
+    assert script.post_processing.enabled is True
+    assert script.post_processing.tonemap == "aces"
+    assert script.post_processing.f_stop == pytest.approx(5.6)
+    assert script.post_processing.bloom_scale == pytest.approx(0.015)
+    assert script.post_processing.vignette_strength == pytest.approx(0.15)
+
+    cues = [
+        CueEvent(sim_time=0.0, block_id="b1", phase="pre"),
+        CueEvent(sim_time=1.0, block_id="b2", phase="pre"),
+    ]
+    _, plans = build_render_timeline(script, cues, start_sim_t=0.0, end_sim_t=3.5, fps=20)
+    director = CameraDirector(script)
+
+    ev_wide = director.evaluate_frame(plans[0], lambda _p, _t: None, use_filter=False)
+    assert ev_wide.focus_distance == pytest.approx(3.1, abs=1e-6)
+    assert ev_wide.f_stop == pytest.approx(8.0, abs=1e-6)
+
+    p_mid = next(p for p in plans if abs(p.sim_t - 2.0) < 1e-6)
+    ev_mid = director.evaluate_frame(p_mid, lambda _p, _t: None, use_filter=False)
+    assert ev_mid.focus_distance == pytest.approx(2.1, abs=1e-6)
+    assert ev_mid.f_stop == pytest.approx(6.0, abs=1e-6)
+
+
+def test_script_variants_and_cli_variant_spec_parser() -> None:
+    from fasim.replicator.sdg.cinema_renderer import _parse_variant_specs
+
+    script = CinemaScript.from_dict(
+        {
+            "fps": 60,
+            "variants": {
+                "/World/scene": {"background": "warehouse"},
+                "/World/scene/aging_chamber": {"UpperDoor": "with_door"},
+            },
+        }
+    )
+    assert script.variants == {
+        "/World/scene": {"background": "warehouse"},
+        "/World/scene/aging_chamber": {"UpperDoor": "with_door"},
+    }
+
+    parsed = _parse_variant_specs(
+        [
+            "/World/scene:background=warehouse",
+            "/World/scene/aging_chamber:UpperDoor=none",
+            "/World/scene/aging_chamber:LowerDoor=with_door",
+        ]
+    )
+    assert parsed == {
+        "/World/scene": {"background": "warehouse"},
+        "/World/scene/aging_chamber": {"UpperDoor": "none", "LowerDoor": "with_door"},
+    }
+
+    with pytest.raises(ValueError):
+        _parse_variant_specs(["/World/scene_missing_colon=warehouse"])
+    with pytest.raises(ValueError):
+        _parse_variant_specs(["/World/scene:background="])
+
+
+
+

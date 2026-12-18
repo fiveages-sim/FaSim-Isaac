@@ -20,8 +20,13 @@ description: >-
   dual_arm.place / parallel_place, 2-end natural resting pitches, RG75 20-box
   object-USD grasp-marker authoring, P0/P1/P2 motion-preflight & motion-verify
   (isolated unused ROS_DOMAIN_ID), directional flow-rack PhysxSurfaceVelocityAPI,
-  MoveJ head/limit/URDF symmetry & long-EE wrist-tuck triage, and Nav2
-  via_offsets safe turnarounds.
+  MoveJ head/limit/URDF symmetry & long-EE wrist-tuck triage (knee-safe RG75
+  load_type3 tuck & low-crouch pick), Nav2 via_offsets safe turnarounds, and
+  two-stage offline cinematography (motion-generation --record-video ->
+  cinema_render.sh, zero-cut arc transitions, headless Pass 2 warehouse
+  variant & simready-cn payload mounting, RTPT subframes anti-jitter, USD
+  metersPerUnit DoF fStop scaling, screen-space vs PathTracing ray-traced DoF,
+  and Kit 6.2 PathTracing FFT lensFlares / OptiX denoiser traps).
 ---
 
 # FaSim Project Motion Generation (`fa-project-usd`)
@@ -61,7 +66,7 @@ Before writing task YAMLs for articulated fixtures (doors, latches, drawers) or 
   - **Matte white powder-coated metal** (cabinets, doors): `diffuseColor ≈ (0.86, 0.87, 0.89)`, `metallic ≈ 0.25`, `roughness ≈ 0.45`.
   - **Brushed stainless steel / machined silver** (shelves, workpieces, latches/hinges): `diffuseColor ≈ (0.76–0.80, 0.78–0.82, 0.80–0.85)`, `metallic ≈ 0.85–0.90`, `roughness ≈ 0.26–0.30`.
 - **Transparent frosted glass on closed cabinets (`OmniSurface.mdl`):** pure refractive `OmniGlass` blocks direct shadow rays into a closed unlit chamber (rendering pitch black), while `UsdPreviewSurface` `opacity` alone renders flat opaque in `RaytracedLighting`. Author Isaac Sim's built-in `OmniSurface.mdl` (no external file path) on `outputs:mdl:{surface,displacement,volume}` with `thin_walled = true`, `enable_specular_transmission = true` (`specular_transmission_weight ≈ 0.78`, `specular_reflection_roughness ≈ 0.28`), subtle surface diffusion (`diffuse_reflection_weight ≈ 0.18`), outer glass sheen (`coat_weight ≈ 0.25`, `coat_roughness ≈ 0.14`), and `enable_opacity = true, geometry_opacity ≈ 0.55` (lets external lights softly illuminate interior drawers through the frosted pane), keeping a matching translucent `UsdPreviewSurface` fallback on `outputs:surface`.
-- **Visual RTX check:** after lighting or material edits, render a quick (~25 s) headless Isaac Sim `omni.replicator` preview (`PathTracing` with 1 step × 32 subframes, or `RaytracedLighting`) and inspect the PNG via `read_file` rather than guessing from shader numbers alone.
+- **Visual RTX check & large-USDA git hygiene:** after lighting or material edits, render a quick (~25 s) headless Isaac Sim `omni.replicator` preview (`PathTracing` or `RealTimePathTracing`) and inspect the PNG via `read_file` rather than guessing from shader numbers alone. When patching large text `.usda` assets (e.g. `aging chamber new.usda`, 66 MB), edit material/visibility lines surgically (avoid full-stage reformat diffs) and verify `git status` includes the asset before committing so CAD pink/green materials and proxy colliders never silently revert.
 
 ---
 
@@ -125,7 +130,7 @@ On mobile-base WBC (`hasMobileBase() == true`, e.g. Galbot S1):
 
 - **Always include `head_positions` in MoveJ on full-body controllers:** `ocs2_wbc_controller` owns all 17 joints (`[body | head×2 | left×7 | right×7]`). During `HEAD_GAZE`, head joints can rest near/beyond MoveJ limits; omitting `head_positions` copies raw measured head angles and causes `StateMoveJ::validatePositionRequest()` to reject the **entire** MoveJ command until timeout.
 - **Strictly interior joint targets:** keep `navigate_gesture` waist strictly inside URDF limits (Galbot S1: `body_positions: [0.74]` inside `[0, 0.75]`). Check initial joint config against tables/racks to avoid spawn/start collisions.
-- **Keep arms raised & wrist-tucked for long EEs during navigation / waist turns:** run `parallel: [navigate_gesture, nav_to_carry]` before `pre_ocs2_carry_pose` (with `head_positions: [0.0, 0.0]`) so arms clear obstacles in transit. When adopting compact Bosch POC navigation folds (`[-0.638, 1.528, 1.562, -1.680, 0, -0.787, 0]`) with extra-long EEs (`RG75 load_type3`, `353 mm`), fold the wrist further inward (`j4 = -1.950, j6 = +0.550`) to cut waist-turn sweep radius (`0.49 m → 0.33 m`) and split tucked waist rotation (`turn_waist_*_movej`) from forward arm extension (`pre_pick_movej`) so long grippers never clip shelf posts or open doors.
+- **Keep arms raised & wrist-tucked for long EEs during navigation / waist turns:** run `parallel: [navigate_gesture, nav_to_carry]` before `pre_ocs2_carry_pose` (with `head_positions: [0.0, 0.0]`) so arms clear obstacles in transit. With extra-long EEs (`RG75 load_type3`, `353 mm`), do **not** use `j6 = +0.55` on the Bosch fold (`j5 = 0`) — it points the pad straight into W2's crouched `body_link2` knee (`-6.1 cm` clip during waist turns). Use the collision-audited knee-safe tuck `[-0.40, 1.40, 1.05, -1.75, -1.57, 0.45, 0.0]` (`j5 = -1.57` rolls the wide pad clear: torso `+3.7 cm`, legs `+10.6 cm`, `0` clips across full trajectories), keep shelf-aligned `pre_pick_movej` (`[-0.638, 1.528, 1.562, -1.680, 0.0, -0.787, 0.0]`) separate, lower shelf-pick crouch (`body_link4: 0.98 m → 0.84 m`) to avoid straight-arm hyperextension (`elbow 155° → 108°`), and add extra lateral `nav_to_shelf` margin (`approach_offset_y: 0.26`) against Nav2 arrival jitter near shelf posts.
 - **MoveJ `Head feedback outside measured tolerance`:** disable FiveAges W2's hardcoded `-23°` `head_coupling` envelope in `ros2_controllers.yaml` (`head_coupling: { enabled: false }`) for robots with larger pitch limits like Galbot S1 (`±35°`). See `fasim-ros2-control-launch` §6.
 - **Asymmetric left/right failure on symmetric Cartesian targets:** when logged EE targets are level/symmetric yet one arm fails with large error (e.g. `206 mm` vs `7 mm`), inspect upstream xacro/URDF joint limits, axes, and mounting signs (e.g. `galbot_s1_description`) against official upstream specs before tuning task YAML.
 
@@ -170,6 +175,33 @@ Before asking a human to watch GUI Isaac Sim, close the loop automatically in tw
    - **Prefer `--no-keep-sim` for multi-trial runs:** repeated `/reset_simulation` cycles on a single `ROS=fiveages` + `NavigationLaunch` process accumulate reset latency (`67 s → 105 s → 155 s → 269 s`), whereas cold-booting headless Isaac Sim takes ~30 s and auto-cleans GPU processes after every trial.
    - **Check `verify_report.json` metrics:** require `pass_rate = 100%`, small in-hand slip (`max_slip_pos_mm < 10 mm`), positive `min_j67_margin_deg`, `body_back_lean_blocks == []` (`body_x` reported in `base_footprint`, not `world`), and zero `ROTATION_GRIP_LOST`.
 
+### 5.2 Two-Stage Offline Cinematography (`--record-video` → `cinema_render.sh`)
+
+Generate constant-sim-time HD/2K demo videos without slowing physics or drifting grasps by decoupling recording from rendering (`exts/fasim.replicator.sdg` + `robot_action_composer`):
+
+1. **Pass 1 (Physics Record, zero render overhead):** place `<task_stem>.camera.yaml` beside the task YAML (`sample_fps: 60`) and run `motion-generation --record-video` (or `CINEMA_TAKE_DIR=...`). Records all moving rigid-body world transforms into `<take_dir>/{stage_track.npz, cues.json, camera_script.yaml}`.
+2. **Pass 2 (Offline Pure-Visual Render, physics never plays):**
+   ```bash
+   # Fast 11-shot framing & lighting check (~35s) before full render:
+   ./exts/fasim.replicator.sdg/scripts/cinema_render.sh <take_dir> \
+     --quality hd --width 2560 --height 1440 --preview-keyframes <take_dir>/keyframes_2k
+
+   # Fast 2K30 RTX Real-Time draft (~15 min for 177s) -> PathTracing 2K master (--quality balanced|high|ultra):
+   ./exts/fasim.replicator.sdg/scripts/cinema_render.sh <take_dir> \
+     --quality fast --fps 30 --width 2560 --height 1440 -o demo_2k30_rt.mp4
+   ./exts/fasim.replicator.sdg/scripts/cinema_render.sh <take_dir> \
+     --quality high --fps 30 --width 2560 --height 1440 -o demo_2k30_pt.mp4
+   ```
+   - **USD/Kit plumbing invariants (`cinema_renderer.py`):** run with `--/app/useFabricSceneDelegate=false`; prepare all `xformOp:transform` & camera DoF attributes **outside** `Sdf.ChangeBlock()` (`AddTransformOp` inside `ChangeBlock` raises `Tf.ErrorException`), then batch per-frame pose writes inside `ChangeBlock`; disable the unused default Kit viewport (`vp.updates_enabled = False`) and attach `device="cuda"` RGB annotators.
+   - **Zero-cut continuous sweeps (`path: arc`):** use `transition: {type: blend, easing: smootherstep, path: arc}` (`arc_direction: cw|ccw`, `arc_center`, `arc_lift_z`, `arc_radius_boost`, `sin²(πw)` lift) for smooth `C²` opposite-side camera arcs around fixtures without cutting or clipping walls/robots.
+   - **Offline `warehouse` background switching (no Pass 1 rerun):** declare `variants: {/World/scene: {background: warehouse}}` in `.camera.yaml` or pass `--variant /World/scene:background=warehouse` (`--cinema-variant` on `motion-generation`; merge priority `recorded < script < CLI`). Headless Pass 2 auto-mounts `customData["fasim_asset_root_rel_path"]` payloads (`warehouse_with_forklifts.usd`) via `_mount_fasim_asset_root_payloads()`, and `cinema_render.sh` exports `ISAACSIM_ASSET_REGION_PROFILE` so `fa_sim.local.conf`'s `china` (`simready-cn`) mirror is honored.
+   - **Sharpness, anti-jitter & Kit 6.2 optical Post-FX rules:**
+     - **Override USD-baked `"performance"` DLSS:** GUI-saved USDs often bake `omni:rtx:post:dlss:execMode = "performance"` (50% internal res). Explicitly set `/rtx/rendermode`, `/rtx/post/aa/op` (`4` = native DLAA for `hd`/PT, `3` = DLSS Quality for `fast`), and `/rtx/post/dlss/execMode`.
+     - **Eliminate RTPT temporal object jitter:** with paused timeline + `useFabricSceneDelegate=false`, `subframes=1` leaves stale ReSTIR/DLAA temporal history (`p99.5 ≈ 87`). Use `quality: hd` (`subframes=6`, `cut_subframes=8`) via `for _ in range(step_sf): app.update()` (`6×` lower jitter, `1.8×` faster than `rep.orchestrator.step`).
+     - **Scale USD `Camera.fStop` by `100 * metersPerUnit`:** USD `focalLength`/`horizontalAperture` are in `0.1 * metersPerUnit` while scripts author mm (`f/5.6 → 560.0` at `mpu=1.0`; unscaled `5.6` blurs the entire frame). Keep `/rtx/post/dof/overrideEnabled = False` so `head_camera` PiP (`fStop = 0.0`) stays razor-sharp.
+     - **Screen-space DoF vs `PathTracing` ray-traced DoF:** `RealTimePathTracing` uses 2.5D Z-buffer post-DoF (`/rtx/post/dof/enabled = True`), which creates **foreground silhouette bleed / hard cutout halos** whenever a close object (e.g. W2's head at `0.8 m` during an `arc` sweep) passes in front of a deeper focal plane (`1.9 m`), even at `subframes=6` + DLAA. For clean RTPT previews pass `--no-post`; for final masters use **`PathTracing`**, which natively traces true physical thin-lens DoF directly from `UsdGeom.Camera` with **zero foreground halos** (keep `/rtx/post/dof/enabled = False` under `PathTracing`).
+     - **Guard Kit 6.2 `PathTracing` FFT `lensFlares` & OptiX `blendFactor`:** under `PathTracing` + high-nit `warehouse` ceiling lights, `/rtx/post/lensFlares/enabled = True` (`physicalSettings=True`) corrupts the HDR buffer into a full-frame Gaussian blur (`10×` sharpness drop, blurring PiP too) — `cinema_renderer.py` auto-disables `lensFlares` under `PathTracing` (`bloom=off(pt-guard)`), and keeps RTPT `warehouse` bloom ultra-subtle (`scale: 0.0025, cutoff: 12.0`) to prevent halos on bright arms/cabinets. Keep `optixDenoiser/blendFactor = 0.0` in `high`/`ultra` presets (nonzero `0.10–0.15` injects raw Monte Carlo grain onto frosted glass and concrete floors).
+
 ---
 
 ## 6. Symptom → Root Cause → Fix
@@ -201,6 +233,11 @@ Before asking a human to watch GUI Isaac Sim, close the loop automatically in tw
 | Door lift triggers OCS2 `HOLD` or flipped hook drives `j5` into `+168°` limit | `body_link4` vs forearm `selfCollision` from tight prep elbow / centerline stance, or exact `180°` hook roll SLERP ambiguity | Keep prep elbow wide (`j2 ≈ 0.95`) + shoulder-aligned stance + `BASE_UNLOCK` on lift; tilt flipped hook `~20°` off `180°` (`160°` roll) |
 | Frosted glass door window renders pitch black (`OmniGlass`) or flat opaque (`UsdPreviewSurface`) | Pure refractive `OmniGlass` blocks direct shadow rays into a closed unlit chamber; `UsdPreviewSurface` `opacity` skips translucent transmission in `RaytracedLighting` | Use built-in `OmniSurface.mdl` (`thin_walled=true`, `enable_specular_transmission=true`, `specular_transmission_weight≈0.78`, `specular_reflection_roughness≈0.28`, `diffuse_reflection_weight≈0.18`, `enable_opacity=true`, `geometry_opacity≈0.55`) + verify via headless RTX render |
 | White metal cabinet looks dark grey in `empty` Grid background, or `scene.usda` lighting differs from `env/W2/default.usda` | High `metallic` (`0.85+`) on white reflects the black Grid sky; `/Environment/defaultLight` outside `/World` is ignored when `scene.usda` is payloaded onto `/World/scene` | Use `metallic≈0.25, roughness≈0.45` for matte white powder-coated metal (`metallic≈0.88, roughness≈0.26` for stainless steel), and place 4 corner `SphereLight`s inside `World.variantSet "background" -> "empty"` |
+| `RG75 load_type3` clips W2's crouched knee during waist turn or grazes shelf post on pick | Bosch tuck with `j6=+0.55, j5=0` aims the `353 mm` pad into `body_link2` (`-6.1 cm`); tight `approach_offset_y=0.20` leaves `< 2 cm` margin for Nav2 jitter | Use knee-safe tuck `[-0.40, 1.40, 1.05, -1.75, -1.57, 0.45, 0.0]` on all tuck/turn MoveJ blocks, keep shelf-aligned `pre_pick_movej` separate with lower crouch (`body_link4 ≈ 0.84 m`), and raise `nav_to_shelf.approach_offset_y` to `0.26` |
+| Pass 2 video looks soft/blurry or moving objects shimmer/jitter despite smooth `stage_track.npz` | USD-baked `dlss:execMode="performance"` (50% res), or `subframes=1` under `useFabricSceneDelegate=false` leaving unconverged ReSTIR/DLAA temporal history | Explicitly override `/rtx/post/aa/op=4` (DLAA) and render RTPT with `quality: hd` (`subframes=6`, `app.update()` loop) or `PathTracing` (`high`/`ultra`) |
+| Switching Pass 2 to `background=warehouse` loads empty void or stalls on NVIDIA US S3 | `empty.usda` mounts `warehouse_with_forklifts.usd` via BehaviorScript (`fasim_asset_root_rel_path`) that does not auto-fire in headless Pass 2, and `cinema_render.sh` lacked `ISAACSIM_ASSET_REGION_PROFILE` | Use `cinema_renderer.py`'s `_mount_fasim_asset_root_payloads()` + export `ISAACSIM_ASSET_REGION_PROFILE` in `cinema_render.sh` (`simready-cn` mirror) |
+| Foreground robot head/collar shows reddish bleeding halo & hard cutout blur during `arc` transitions (or entire `PathTracing` frame blurs including PiP) | `RealTimePathTracing` uses 2.5D screen-space Z-buffer DoF (breaks on close foreground silhouettes); Kit 6.2 `PathTracing` + physical FFT `lensFlares` blurs the entire HDR buffer under warehouse lights, and nonzero `optixDenoiser/blendFactor` adds glass/floor grain | Render final DoF masters in `PathTracing` with `/rtx/post/dof/enabled=False` (native ray-traced physical lens DoF from `Camera.fStop = f_real * 100 * mpu`), disable `lensFlares` under `PathTracing` (`bloom=off(pt-guard)`), set `optixDenoiser/blendFactor=0.0`, and keep RTPT warehouse bloom at `scale=0.0025, cutoff=12.0` |
+| Cabinet turns back to CAD pink/lavender and hidden latch cubes reappear after a repo commit | Large 66 MB `objects/aging chamber new.usda` was omitted or reverted during commit/checkout while sibling object files were committed | Patch large `.usda` assets surgically by line range (`+39/-27` lines, no full-stage reformat) and check `git status` before committing |
 
 ---
 

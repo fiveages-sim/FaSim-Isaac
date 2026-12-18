@@ -26,6 +26,13 @@ if [ ! -x "${ISAACSIM_DIR}/python.sh" ]; then
     exit 1
 fi
 
+case "${RUN_ASSET_REGION_PROFILE:-none}" in
+    us|china)
+        unset ISAACSIM_ASSET_ROOT
+        export ISAACSIM_ASSET_REGION_PROFILE="${RUN_ASSET_REGION_PROFILE}"
+        ;;
+esac
+
 export ISAAC_PATH="${ISAACSIM_DIR}"
 export PYTHONPATH="${EXT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
 
