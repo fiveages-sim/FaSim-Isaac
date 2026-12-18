@@ -11,7 +11,7 @@ description: 在 FaSim-Isaac 中部署 SDG、把已有仿真项目绑定到采�
 
 - 需要新建项目、编写动作或验证抓放时，先用[项目编排 Skill](../fasim-project-motion-generation/SKILL.md)。交接项目根、机器人键、任务键、场景、物体和各阶段报告。内部节点未就绪时查[运控启动 Skill](../fasim-ros2-control-launch/SKILL.md)。
 - 需要 SDG 时，按[手册第 7 节](../../../docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)区分项目布局。新项目的 `motion.workspace` 直接指向项目根。按 `env/<Brand>/robot.yaml` 的 `key` 选择机器人，再核对 `task_configs/<robot_key>/` 下的任务或任务链。确认编排虚拟环境实际加载了支持自包含项目的 composer。
-- 仅验证既有 G1、G1D、W2 任务时保留实际资产和工作区，直接核对运行环境与任务映射。不要为一次回归迁移项目。
+- W2 接力、G1D 试管使用项目根和 `env/<机型>/default.usda`。`motion/W2`、`motion/G1D` 只用于对照历史动作。G1 保留 `motion/G1` 与 `env/G1/room.usda`。先读项目 `SDG_ONBOARDING.md` 和 SDG 的 `scene_usda`，避免从旧快照或上次打开的场景推断入口。
 
 ## 盘点与安装
 

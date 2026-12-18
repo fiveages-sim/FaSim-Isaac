@@ -12,7 +12,7 @@ FaSim-Isaac 将机器人与场景 USD、Isaac 内置 ROS 2 运控和 SDG 数据�
 | 配置随机化、成功判据、导出与回放 | [文档目录](docs/README.md) · [扩展接口](exts/fasim.replicator.sdg/README.md) |
 | 排查旧版本问题 | [历史记录与替代关系](docs/archive/README.md) |
 
-SDG 支持按机器人、任务和批次管理数据，一键启动项目编排或随机化采集。采集从仿真读取 RGB-D、关节、末端和物体状态，支持任务判定、裁剪、打包、质检与 LeRobot 导出。存量任务包括 G1/G1D 试管和 W2 双臂接力。新结构参考 [Siemens 叶片单轮接入](docs/SDG_HANDBOOK.md#73-绑定到-sdg)，自动采集可同时核验编排 Judge 和仿真几何。W2 的完整在线策略仍待验收。
+SDG 支持按机器人、任务和批次管理数据，一键启动项目编排或随机化采集。采集从仿真读取 RGB-D、关节、末端和物体状态，支持任务判定、裁剪、打包、质检与 LeRobot 导出。G1 保留原工作区。G1D 试管与 W2 方块接力在项目根目录组织编排。新结构参考 [Siemens 叶片单轮接入](docs/SDG_HANDBOOK.md#73-绑定到-sdg)，自动采集可同时核验编排 Judge 和仿真几何。W2 的完整在线策略仍待验收。
 
 ### 已安装 Isaac Sim 时一键安装插件
 
@@ -27,9 +27,9 @@ SDG 支持按机器人、任务和批次管理数据，一键启动项目编排�
 
 ### 运行第一轮
 
-下例使用现有 G1、G1D、W2 工作区。自包含新项目可以直接绑定项目根目录。先按[手册第 7 节](docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)核对 composer 版本、机器人键、编排任务和场景预设，再做一键编排与采集预检。
+W2、G1D 使用支持项目发现的 composer，原有 SDG 机器人键和任务键不变。先按[手册第 7 节](docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)核对 composer 版本、机器人键、编排任务和场景预设，再做一键编排与采集预检。
 
-1. 在 FaSim 根目录执行 `./run.sh --physics newton --kit-profile newton-physx`。启动完成后**先切换并确认实际引擎为 PhysX，再打开项目 room.usda**。每次重启重复此顺序。
+1. 在 FaSim 根目录执行 `./run.sh --physics newton --kit-profile newton-physx`。启动完成后**先切换并确认实际引擎为 PhysX，再打开任务 YAML 的 `scene_usda`**。W2 接力选 `env/W2/default.usda`，G1D 试管选 `env/G1D/default.usda`，G1 仍选 `env/G1/room.usda`。每次重启重复此顺序。
 2. G1D 和 W2 直接 Play。双足 G1 按手册第 13 节让站立策略触发 Play。`ROS=fiveages` 已启动内部控制器时，避免为同一机器人再启动外部控制器。
 3. 另开终端回到仓库根目录，执行以下命令。`motion --check` 验证任务映射和编排接口导入，不发送动作。
 

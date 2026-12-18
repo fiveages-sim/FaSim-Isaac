@@ -1,6 +1,6 @@
 task_key: parcel_relay
-scene_usda: environment/fa-project-usd/Fiveages/2026-11 act test/env/W2/room.usda
-# Variants are explicitly authored on the robot/arm/EE hosts in env/W2/room.usda.
+scene_usda: environment/fa-project-usd/Fiveages/2026-11 act test/env/W2/default.usda
+# default.usda inherits robot/arm/EE variants from the original room.usda.
 # articulation_prim is base_link, which does not host these variants.
 variant_selection: {}
 tracked_prims:
@@ -145,9 +145,10 @@ capture_presets:
     height: 480
     depth: true
 motion:
-  workspace: environment/fa-project-usd/Fiveages/2026-11 act test/motion/W2
+  workspace: environment/fa-project-usd/Fiveages/2026-11 act test
   robot: fiveages_w2
   task: parcel_relay
+  require_judge: true
 replay:
   reset_objects: true
   ee:

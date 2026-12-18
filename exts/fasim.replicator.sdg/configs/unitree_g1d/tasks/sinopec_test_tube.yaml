@@ -1,12 +1,12 @@
 # Unitree G1D + Sinopec 试管抓取 —— 任务级配置
 #
-# 场景：FaSim-Isaac environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/env/G1D/room.usda
+# 场景：FaSim-Isaac environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/env/G1D/default.usda
 # 三个相机：头部 + 左右手腕（资产已确认存在，见下方 prim 路径）
 
 task_key: sinopec_test_tube
 
 # 相对 FaSim-Isaac 仓库根目录；也可写绝对路径
-scene_usda: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/env/G1D/room.usda
+scene_usda: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/env/G1D/default.usda
 
 # 打开场景后要切的 variant（机器人在此场景里必须 ROS=fiveages 才有运控）
 variant_selection:
@@ -217,9 +217,10 @@ capture_presets:
 
 # Motion tasks belong to the USD project; paths are FaSim repository-relative.
 motion:
-  workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D
+  workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking
   robot: unitree_g1d
   task: pick_tube_full
+  require_judge: true
 
 # 回放独立覆盖：与此任务编排的初始控制模式对齐。
 # 不是再次执行编排；动作目标来自选定 episode。

@@ -206,7 +206,7 @@ RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 
 1. `./run.sh` 选择 `newton` 启动入口和 `newton-physx` 预设，等待 Isaac 启动完成。
 2. **先在 Isaac 内切换实际 Physics Engine 为 PhysX，并确认切换完成。**
-3. 再打开项目的 env USDA，例如 W2 的 `env/W2/room.usda`。
+3. 再打开项目的 env USDA，例如 W2 接力的 `env/W2/default.usda`。
 4. G1 按第 13 节让站立策略触发 Play，G1D 和 W2 直接 Play。等待内部控制器完成配置和激活，确认 active、clock/关节反馈正常；刚 Play 时短暂 unconfigured 不代表启动失败，应在有界等待后检查。
 5. 最后通过 SDG 检查基线并开始采集。
 
@@ -252,13 +252,14 @@ motion-generation --help
 | 原有采集环境，lerobot_ros2 `main` 的 `1138785` | `b4d9481` | 第 8 节的存量编排与 SDG 接口预检 |
 | lerobot_ros2 `feature/judge` 的 `6891635` | `d548dd7` | 能解析队列 Judge，独立加载项目仍需外部 `robots_root`，未注册下列两个验证命令 |
 | composer 自身 `feature/judge`（比上行多 4 个提交） | `224f436` | 支持自包含项目，以及 `motion-preflight`、`motion-verify` 和滑移检查 |
+| composer `feature/judge` 的迁移验证版本 | `ac02817` | W2 方块接力和 G1D 试管使用此版本，父仓 `6891635` 的子模块锁定值仍为 `d548dd7` |
 
 已有工作区通过验收时保留原版本。新建自包含项目或使用第 7 节验证工具时，优先使用已包含这些能力的配套提交。若仍锁在 `d548dd7`，可在**单独的新克隆**完成上面的安装后，按以下方式复现工具版本。不要在已有采集环境切换子模块。
 
 ```bash
 # 在独立的 lerobot_ros2 克隆根目录，已激活其 .venv
 git -C submodules/robot_action_composer fetch origin feature/judge
-git -C submodules/robot_action_composer switch --detach 224f4364302b5377ad8234d7cb811693d882cc92
+git -C submodules/robot_action_composer switch --detach ac02817811b901a174f523aebb18256030803b25
 bash init.sh install
 git submodule status -- submodules/robot_action_composer
 command -v motion-generation motion-preflight motion-verify
@@ -281,7 +282,7 @@ motion-verify --help
 先打开现成 G1D 场景，保持 Stop：
 
 ```text
-FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/env/G1D/room.usda
+FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/env/G1D/default.usda
 ```
 
 检查桌子、两只架子、试管和机器人都正常加载。此场景的 `/PhysicsScene` 为 200 Hz。新项目按第 7.1 节选择场景入口，复用资产时保留相对 payload 关系。
@@ -488,7 +489,8 @@ cd ~/FaSim-Isaac
 | 项目类型 | composer 工作区与机器人来源 | SDG 一键编排和一键采集 |
 |---|---|---|
 | 新建自包含项目 | 项目根目录，`env/<Brand>/robot.yaml` 的 `key` 决定机器人 | 使用支持自包含项目的 composer，按第 7.3 节绑定项目根 |
-| 已有 G1、G1D、W2 参考任务 | 项目下的 `motion/<型号>/`，根 `robot.yaml` 通过 `extends` 复用旧接口 | 使用已有映射，按第 8 节预检 |
+| W2 接力、G1D 试管 | 项目根目录，机器人分别位于 `env/W2` 和 `env/G1D` | 使用 `default.usda`，保留原 SDG 键与采集判据 |
+| G1 及旧版编排对照 | 项目下的 `motion/<型号>/`，根 `robot.yaml` 通过 `extends` 复用旧接口 | 使用已有映射，按第 8 节预检 |
 
 新项目用 `env/<Brand>/default.usda` 和同目录的机器人配置，`default_env_scene` 相对项目根解析。根据配置内的 `key` 查 `task_configs/<robot_key>/*.yaml`，根据文件内的 `task_key` 选任务，物体及抓取点共用 `task_configs/.meta/objects/`。例如 `be51947` 的 Siemens 叶片项目中，`Anigon` 对应 `fiveages_w2`，任务之一是 `transfer_blade`。目录名、机器人键和任务键分别核实。新项目不依赖 `lerobot_ros2/examples`，不复制旧工作区或增加 `extends` 来绕过预检。
 
@@ -552,22 +554,35 @@ motion:
 3. 恢复初始场景和导航状态后再执行 `./scripts/sdg.sh auto --rounds 1 --no-export --robot "$SDG_ROBOT" --task "$SDG_TASK"`。本例按固定布局验收，未验证跨轮自动复位。确认 `task_success`、报告和 `diag`，再按导出章节检查数据。
 4. 实测双手抓取、翻转、导航后持稳、放置均通过。三路 RGB-D 共 844 组，20 Hz，最终连续 123 帧通过几何判定。`ee_absolute_gripper` 导出和 LeRobot 加载通过，16 维动作仅含双臂 EE 和夹爪，复现移动段还需导航控制。
 
-**G1D 存量示例**
+**W2 接力和 G1D 试管迁移**
 
-SDG 任务 `sinopec_test_tube` 沿用以下绑定。保留其相对 `env` 链接和隐藏的 `.meta`。旧接口通过 `LEROBOT_ROOT` 定位，SDG 启动时按实际编排仓库设置该变量。
+这两个项目将 `default.usda` 叠加在同目录原有 `room.usda` 上，复用机器人姿态、碰撞、相机和运控。`env/<机型>/robot.yaml` 保存完整接口，动作在 `task_configs/<robot_key>/`，物体表在 `task_configs/.meta/objects/`。`motion/W2` 和 `motion/G1D` 保留作旧版对照。新任务只维护项目根的配置。G1 仍使用 `motion/G1`。
+
+- `fiveages_w2/parcel_relay` 绑定 `Fiveages/2026-11 act test`。W2 使用 RG75 type1 和任务 TCP。保留 `motion_world_origin` 与 odom 换算，底盘锁定。Judge 逐次检查两手提起和释放，SDG 检查白框内 3 mm 对齐、稳定和夹爪距离。
+- `unitree_g1d/sinopec_test_tube` 的实际绑定如下。G1D 沿用 Dex1 的 eef 到 tcp 实时 TF，保留原来的试管架和试管联动随机化，Judge 检查右手抬升、左手接管、右手撤离后的左手持物和第三孔释放。
+- 两个任务设置 `fail_fast: false`，保留编排定义的撤离与收尾。采集仍要求所有阶段通过。首次迁移用独立批次和新的快照目录，在初始布局创建基线，避免把前一次任务结束位置当成初态。核对 `randomize --verify-snapshot`，并检查各轮实际首帧。
 
 ```yaml
 motion:
-  workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D
+  workspace: environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking
   robot: unitree_g1d
   task: pick_tube_full
+  require_judge: true
 ```
 
 交付时分别报告编排进程退出码、Judge 阶段检查、SDG 任务结果和数据质量。自动采集要求编排正常结束、有有效帧，配置了 `done_when` 时还要求采集判据通过。仅显式开启 `motion.require_judge` 时追加报告验收。试管任务使用插入几何判据，W2 的 [placement_sequence](sdg/SDG_PLACEMENT_COMPLETION.md) 按顺序记录中间放置并确认最终释放。无法表达的成功条件先人工验收，避免把进程正常退出当成自动成功。
 
+**2026-12-18 在线验收**　两个项目各完成一次固定布局编排并通过四项 Judge。分别恢复初态后，每个项目在同一 Isaac 进程内连续随机采集三轮，均通过采集判定、独立复算和体检。W2 共 2,728 帧，G1D 共 1,891 帧。物理步频分别由 134 降至 101 Hz、125 降至 104 Hz。长批次仍需监测。调试期间 G1D 有一次落位超差，未计入最终批次。详见项目根的 `SDG_ONBOARDING.md`。
+
+**迁移时的验证边界**
+
+- `motion --check` 只检查启动和绑定。`motion-preflight` 还要解析模型与离线场景。若自动生成 URDF 时看到 `unexpected character after line continuation character`，核对编排环境可否导入 `robot_common_launch` 及其依赖 `lark`。也可传实际缓存的 `--urdf` 和运控 `--ocs2-info`，同时核对 USD、SciPy 和 Pinocchio 可导入。
+- composer `ac02817` 离线扫描仅用 Mesh 为可动刚体建立点云。W2 的 USD Cube 可能报 `0 movable bodies`，导致空抓及后续目标错误。G1D 原任务使用实时 eef 到 tcp 换算，离线工具未构建对应的夹持模型。记录离线报告并单独验证真实 PhysX，避免为了消除误报改变在线抓取姿态。
+- Dex1 行程是 −20 到 24.5 mm，`ac02817` 默认自动配置按 0 到 38.4 mm 归一化。项目据实测行程校准开爪读数，并用抬升与持稳检查补足负值截断后缺失的夹持信息。左手闭合后建立抓持参考，再检查右手退出时的滑移。实际关节读数以原始帧为准。若上游改变端点，重新标定 Judge，保留 SDG 最终入孔判据。
+
 ## 8. 联合测试二：SDG 一键启动编排
 
-以下以第 7.3 节的存量工作区为例，新项目换成对应的 SDG 键并按需指定场景。先保证验收 A 通过。G1D 已 Play，运控 active，无其他编排或推理进程。`doctor` 和 `motion --check` 通过后再单独执行最后一条运动命令。
+以下以第 7.3 节的 G1D 项目根工作区为例，其他项目换成对应的 SDG 键并按需指定场景。先保证验收 A 通过。G1D 已 Play，运控 active，无其他编排或推理进程。`doctor` 和 `motion --check` 通过后再单独执行最后一条运动命令。
 
 ```bash
 cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
@@ -588,7 +603,7 @@ SDG 自动附加 `--no-reset --no-ensure-ros2-stack`，保留场景和随机化�
 ```bash
 cd ~/lerobot_ros2
 source .venv/bin/activate
-motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
+motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking" \
   --robot unitree_g1d --task-key pick_tube_full --scene default \
   --no-reset --no-ensure-ros2-stack
 ```
