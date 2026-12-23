@@ -56,3 +56,7 @@ environment/labutopia-usd/LabUtopia/
 # Shared machine-local SDG paths
 /config/sdg.local.json
 /config/sdg.local.json.tmp
+
+# Standalone OVRTX offline cinema renderer environment & shader cache
+/.venv-ovrtx/
+/.ovrtx_cache/

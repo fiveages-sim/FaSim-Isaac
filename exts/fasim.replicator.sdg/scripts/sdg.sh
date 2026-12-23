@@ -91,7 +91,8 @@ usage() {
   describe    看某个任务的相机与 tracked_prims
   record      层2 录制
   render      层2 离线渲染（由 episode npz 出图）
-  cinema-render  两阶段运镜 Pass 2 离线渲染（由 stage_track take 出恒速 MP4 / 关键帧预览）
+  cinema-render  两阶段运镜 Pass 2 离线渲染（支持 --backend isaac|ovrtx，由 stage_track take 出恒速 MP4 / 关键帧预览）
+  setup-ovrtx    初始化独立的 OVRTX 离线渲染 uv 环境（.venv-ovrtx，与系统/ROS2/pxr 隔离）
 
 配置隔离:
   所有机器人与任务信息都在 configs/<robot>/ 下，本脚本不含任何具体机器人名。
@@ -186,6 +187,9 @@ case "$CMD" in
         ;;
     cinema-render)
         exec "${SCRIPT_DIR}/cinema_render.sh" "$@"
+        ;;
+    setup-ovrtx)
+        exec "${SCRIPT_DIR}/setup_ovrtx_venv.sh" "$@"
         ;;
     "")
         # 无参数 = 交互式主菜单（推荐日常使用）

@@ -1213,6 +1213,24 @@ class CameraDirector:
         )
 
 
+def usd_camera_lens_scale(meters_per_unit: float) -> float:
+    """Convert script lens dimensions in millimeters to USD ``Camera`` units.
+
+    Per the ``UsdGeomCamera`` spec, ``focalLength`` and ``horizontalAperture``
+    are authored in *tenths of a scene unit* (i.e. ``0.1 * metersPerUnit`` m),
+    so on a standard ``cm`` stage (``metersPerUnit = 0.01``) the unit is 1 mm
+    (scale = ``1.0``), while on a meter stage (``metersPerUnit = 1.0``) the unit
+    is 100 mm (scale = ``0.01``).
+
+    Scaling both ``focalLength`` and ``horizontalAperture`` by ``0.01 / mpu``
+    keeps FOV identical and preserves true physical thin-lens optics (so
+    ``fStop`` stays at its real physical value and ``focusDistance`` never hits
+    an artificial ``s_o == 2.4 m`` thin-lens singularity).
+    """
+    mpu = float(meters_per_unit) if meters_per_unit and meters_per_unit > 0.0 else 1.0
+    return 0.01 / mpu
+
+
 def load_cues_json(path: str | Path) -> tuple[dict[str, Any], list[CueEvent]]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     meta = dict(data.get("meta") or {})

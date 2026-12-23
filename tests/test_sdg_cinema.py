@@ -408,5 +408,148 @@ def test_script_variants_and_cli_variant_spec_parser() -> None:
         _parse_variant_specs(["/World/scene:background="])
 
 
+def test_ovrtx_quat_pos_and_scale_shear_math() -> None:
+    from fasim.replicator.sdg.cinema_ovrtx_backend import (
+        extract_scale_shear,
+        quat_pos_to_usd_matrices,
+    )
+
+    # 90 deg rotation around +Z: (1, 0, 0) -> (0, 1, 0) under USD row-vector p_world = p_local @ M
+    s45 = math.sin(math.pi / 4.0)
+    c45 = math.cos(math.pi / 4.0)
+    tfs = np.array(
+        [
+            [1.5, -2.0, 0.75, 0.0, 0.0, s45, c45],
+            [float("nan"), 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    mats = quat_pos_to_usd_matrices(tfs)
+    assert mats.shape == (2, 4, 4)
+    p_local = np.array([1.0, 0.0, 0.0, 1.0])
+    p_world = p_local @ mats[0]
+    np.testing.assert_allclose(p_world[:3], [1.5, -1.0, 0.75], atol=1e-12)
+    # Non-finite row safely falls back to identity
+    np.testing.assert_allclose(mats[1], np.eye(4), atol=1e-12)
+
+    # Scale-shear preservation: non-uniform scale (0.04, 0.04, 0.04) * rotated pose
+    m_scaled = np.diag([0.04, 0.04, 0.04, 1.0]) @ mats[0]
+    ss = extract_scale_shear(m_scaled)
+    np.testing.assert_allclose(ss[:3, :3], np.diag([0.04, 0.04, 0.04]), atol=1e-12)
+    # Reapplying ss to a new rigid pose preserves exact scale and translation
+    m_reapplied = ss @ mats[0]
+    np.testing.assert_allclose(m_reapplied, m_scaled, atol=1e-12)
+
+
+def test_ovrtx_wrapper_usda_and_asset_root_resolution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fasim.replicator.sdg.cinema_ovrtx_backend import (
+        _build_render_product_usda,
+        _resolve_asset_root,
+        build_wrapper_usda,
+    )
+    from fasim.replicator.sdg.cinema_renderer import _parse_args
+
+    # Test asset root resolution precedence: FASIM_OVRTX_ASSET_ROOT > ISAACSIM_ASSET_ROOT > profile
+    monkeypatch.delenv("FASIM_OVRTX_ASSET_ROOT", raising=False)
+    monkeypatch.delenv("ISAACSIM_ASSET_ROOT", raising=False)
+    monkeypatch.delenv("ISAAC_PATH", raising=False)
+    monkeypatch.delenv("ISAACSIM_DIR", raising=False)
+    monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "china")
+    assert _resolve_asset_root() == "https://assets.simready.cn/Assets/Isaac/6.2"
+
+    monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "us")
+    assert "omniverse-content-production" in _resolve_asset_root()
+
+    monkeypatch.setenv("FASIM_OVRTX_ASSET_ROOT", "/mnt/local_assets/")
+    assert _resolve_asset_root() == "/mnt/local_assets"
+
+    # Test extension.toml parsing (CDN URL + Assets suffix)
+    monkeypatch.delenv("FASIM_OVRTX_ASSET_ROOT", raising=False)
+    monkeypatch.setenv("ISAACSIM_ASSET_REGION_PROFILE", "china")
+    fake_ext = tmp_path / "exts" / "isaacsim.storage.native" / "config"
+    fake_ext.mkdir(parents=True)
+    (fake_ext / "extension.toml").write_text(
+        '[settings]\n'
+        'exts."isaacsim.storage.native".asset_region_profiles.china.cdn_url = "https://cdn.example.cn/"\n'
+        'exts."isaacsim.storage.native".asset_region_profiles.china.asset_root = "https://oss.example.cn/Assets/Isaac/6.2"\n',
+        encoding="utf-8",
+    )
+    assert _resolve_asset_root(isaac_dir=tmp_path) == "https://cdn.example.cn/Assets/Isaac/6.2"
+
+    # Test wrapper USDA generation with nested variants + payload + camera + render products
+    scene_file = tmp_path / "task1.usda"
+    scene_file.write_text("#usda 1.0\n", encoding="utf-8")
+    main_prod = _build_render_product_usda(
+        "Main",
+        camera_prim="/World/_CinemaCam",
+        width=2560,
+        height=1440,
+        rendermode="PathTracing",
+        pt_total_spp=12,
+        pt_spp_per_iter=12,
+        max_bounces=6,
+        denoiser_blend=0.0,
+        indirect_diffuse=True,
+        aa_op=4,
+        dlss_mode=3,
+        tonemap_name="aces",
+        post_active=True,
+        dof_post_enabled=True,
+        bloom_active=False,
+        bloom_scale=0.0025,
+        bloom_cutoff=12.0,
+    )
+    usda = build_wrapper_usda(
+        scene_file,
+        meters_per_unit=1.0,
+        up_axis="Z",
+        prim_variants={"/World/scene": {"background": "warehouse"}},
+        prim_payloads={
+            "/World/scene/warehouse_with_forklifts": "https://assets.simready.cn/Assets/Isaac/6.2/Isaac/Environments/Simple_Warehouse/warehouse_with_forklifts.usd"
+        },
+        camera_prim="/World/_CinemaCam",
+        camera_params={
+            "horizontal_aperture": 36.0,
+            "focal_length": 24.0,
+            "clipping_range": (0.05, 1000.0),
+            "focus_distance": 2.0,
+            "f_stop_usd": 560.0,
+        },
+        render_products_usda=[main_prod],
+    )
+    assert f"@{scene_file.resolve().as_posix()}@" in usda
+    assert 'string background = "warehouse"' in usda
+    assert "prepend payload = @https://assets.simready.cn/Assets/Isaac/6.2/Isaac/Environments/Simple_Warehouse/warehouse_with_forklifts.usd@" in usda
+    assert 'def Camera "_CinemaCam"' in usda
+    assert 'def Scope "_CinemaRender"' in usda
+    assert "uint omni:rtx:pt:samplesPerPixel = 12" in usda
+    assert "int omni:rtx:pt:samplesPerIteration = 12" in usda
+    assert "bool omni:rtx:post:dof:enabled = 0" in usda  # raytraced DoF in PT, post DoF off
+    assert "bool omni:rtx:post:lensFlares:enabled = 0" in usda  # PT bloom guard
+
+    # CLI argument parsing for --backend ovrtx / --gpu / --cache-root
+    ns = _parse_args(["/tmp/take", "--backend", "ovrtx", "--gpu", "1", "--cache-root", "/tmp/cache"])
+    assert ns.backend == "ovrtx"
+    assert ns.gpu == "1"
+    assert ns.cache_root == "/tmp/cache"
+
+
+def test_usd_camera_lens_scale_avoids_thin_lens_singularity() -> None:
+    from fasim.replicator.sdg.cinema_director import usd_camera_lens_scale
+
+    # Standard cm stage (mpu=0.01): 1 USD lens unit = 1 mm -> scale = 1.0
+    assert usd_camera_lens_scale(0.01) == pytest.approx(1.0)
+    # Meter stage (mpu=1.0): 1 USD lens unit = 100 mm -> scale = 0.01
+    s_m = usd_camera_lens_scale(1.0)
+    assert s_m == pytest.approx(0.01)
+    # FOV ratio focalLength/horizontalAperture is invariant
+    assert (24.0 * s_m) / (36.0 * s_m) == pytest.approx(24.0 / 36.0)
+    # Physical focal length in meters is 0.024 m (24 mm), never 2.4 m (which caused s_o == f blowup)
+    physical_f_m = (24.0 * s_m) * (0.1 * 1.0)
+    assert physical_f_m == pytest.approx(0.024)
+
+
+
+
 
 

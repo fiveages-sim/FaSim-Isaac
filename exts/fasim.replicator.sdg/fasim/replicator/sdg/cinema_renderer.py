@@ -40,6 +40,7 @@ from .cinema_director import (
     build_render_timeline,
     load_cinema_script,
     load_cues_json,
+    usd_camera_lens_scale,
 )
 
 TONEMAP_OPS: dict[str, int] = {
@@ -527,8 +528,40 @@ def render_take(
     variant_overrides: dict[str, dict[str, str]] | None = None,
     preview_keyframes: str | Path | None = None,
     crf: int = 16,
+    backend: str = "isaac",
+    gpu: str | None = None,
+    cache_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Offline Pass 2 renderer: ``take_dir`` -> constant-sim-time MP4 or keyframe previews."""
+    eff_backend = str(backend or "isaac").strip().lower()
+    if eff_backend == "ovrtx":
+        from .cinema_ovrtx_backend import render_take_ovrtx
+
+        return render_take_ovrtx(
+            take_dir,
+            camera_script=camera_script,
+            output_mp4=output_mp4,
+            scene_usd_override=scene_usd_override,
+            quality=quality,
+            rendermode=rendermode,
+            subframes=subframes,
+            fps=fps,
+            width=width,
+            height=height,
+            start_sim_t=start_sim_t,
+            end_sim_t=end_sim_t,
+            only_shot=only_shot,
+            no_pip=no_pip,
+            no_subtitles=no_subtitles,
+            no_post=no_post,
+            variant_overrides=variant_overrides,
+            preview_keyframes=preview_keyframes,
+            crf=crf,
+            gpu=gpu,
+            cache_root=cache_root,
+        )
+    if eff_backend != "isaac":
+        raise ValueError(f"Unsupported cinema render backend: {backend!r} (expected 'isaac' or 'ovrtx')")
     take = Path(take_dir).expanduser().resolve()
     track_path = take / "stage_track.npz"
     cues_path = take / "cues.json"
@@ -732,8 +765,8 @@ def render_take(
 
         # Configure optional cinematic optical post-processing (Tonemap, USD-Camera Auto-Focus DoF, FFT Bloom)
         stage_mpu = float(UsdGeom.GetStageMetersPerUnit(stage) or 1.0)
-        # USD Camera focalLength/horizontalAperture use 0.1 * metersPerUnit while scripts author mm -> scale fStop by 100 * mpu
-        dof_fstop_scale = 100.0 * stage_mpu
+        # Convert script mm focalLength/horizontalAperture to USD tenths-of-scene-unit (keeps physical fStop & avoids s_o == f pole)
+        lens_scale = usd_camera_lens_scale(stage_mpu)
         dof_active = bool(post_active and post_cfg.dof_enabled)
         vignette_mask = (
             _build_vignette_mask(eff_h, eff_w, post_cfg.vignette_strength)
@@ -784,11 +817,11 @@ def render_take(
         # Define cinematic camera prim (ensure transform & DoF attrs exist outside ChangeBlock)
         cam_path = script.camera_prim
         cam_prim = UsdGeom.Camera.Define(stage, cam_path)
-        cam_prim.GetHorizontalApertureAttr().Set(float(script.horizontal_aperture))
-        cam_prim.GetFocalLengthAttr().Set(float(script.default_focal_length))
+        cam_prim.GetHorizontalApertureAttr().Set(float(script.horizontal_aperture * lens_scale))
+        cam_prim.GetFocalLengthAttr().Set(float(script.default_focal_length * lens_scale))
         cam_prim.GetClippingRangeAttr().Set(Gf.Vec2f(*script.clipping_range))
         cam_prim.GetFocusDistanceAttr().Set(2.0)
-        cam_prim.GetFStopAttr().Set(float(post_cfg.f_stop * dof_fstop_scale) if dof_active else 0.0)
+        cam_prim.GetFStopAttr().Set(float(post_cfg.f_stop) if dof_active else 0.0)
         cam_xf = UsdGeom.Xformable(cam_prim)
         cam_xf.ClearXformOpOrder()
         cam_xf.AddTransformOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Matrix4d(1.0))
@@ -844,12 +877,12 @@ def render_take(
             applier.apply(track.sample_all(t0_sim))
             if plans:
                 ev0 = director.evaluate_frame(plans[0], track.sample_prim_pose, use_filter=False)
-                fstop0 = (ev0.f_stop * dof_fstop_scale) if (dof_active and ev0.f_stop is not None) else 0.0
+                fstop0 = float(ev0.f_stop) if (dof_active and ev0.f_stop is not None) else 0.0
                 _set_usd_camera(
                     stage,
                     cam_path,
                     ev0.world_matrix,
-                    ev0.focal_length,
+                    ev0.focal_length * lens_scale,
                     focus_distance=ev0.focus_distance if dof_active else None,
                     f_stop_usd=fstop0 if dof_active else None,
                 )
@@ -873,7 +906,7 @@ def render_take(
             tfs = track.sample_all(plan.sim_t)
             ev = director.evaluate_frame(plan, track.sample_prim_pose, use_filter=use_filter)
             fstop_usd = (
-                (ev.f_stop * dof_fstop_scale)
+                float(ev.f_stop)
                 if (dof_active and ev.f_stop is not None and ev.f_stop > 0.0)
                 else (0.0 if dof_active else None)
             )
@@ -883,7 +916,7 @@ def render_take(
                     stage,
                     cam_path,
                     ev.world_matrix,
-                    ev.focal_length,
+                    ev.focal_length * lens_scale,
                     focus_distance=ev.focus_distance if dof_active else None,
                     f_stop_usd=fstop_usd,
                 )
@@ -967,6 +1000,7 @@ def render_take(
             _log(f"Keyframe preview done ({len(saved_kfs)} shots in {wall_s:.1f}s) -> {sheet_path}")
             return {
                 "ok": True,
+                "backend": "isaac",
                 "mode": "preview_keyframes",
                 "keyframes_dir": str(kf_dir),
                 "contact_sheet": str(sheet_path),
@@ -1053,6 +1087,7 @@ def render_take(
 
         report = {
             "ok": True,
+            "backend": "isaac",
             "output_mp4": str(out_mp4),
             "take_dir": str(take),
             "scene_usd": str(scene_usd),
@@ -1142,6 +1177,22 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Render 1 PNG per shot + contact_sheet.png into directory (fast framing check)",
     )
     p.add_argument("--crf", type=int, default=16, help="H.264 CRF quality (lower=better, default 16)")
+    p.add_argument(
+        "--backend",
+        choices=("isaac", "ovrtx"),
+        default=os.environ.get("CINEMA_RENDER_BACKEND", "isaac").strip().lower() or "isaac",
+        help="Render backend: 'isaac' (headless Isaac Sim) or 'ovrtx' (standalone OVRTX + OVStage)",
+    )
+    p.add_argument(
+        "--gpu",
+        default=None,
+        help="OVRTX active CUDA GPU index(es), e.g. '0' or '0,1' (ovrtx backend only)",
+    )
+    p.add_argument(
+        "--cache-root",
+        default=None,
+        help="Persistent OVRTX shader/DDC cache directory (ovrtx backend only)",
+    )
     return p.parse_args(argv)
 
 
@@ -1170,6 +1221,9 @@ def main(argv: list[str] | None = None) -> int:
         variant_overrides=_parse_variant_specs(args.variant),
         preview_keyframes=kf,
         crf=args.crf,
+        backend=args.backend,
+        gpu=args.gpu,
+        cache_root=args.cache_root,
     )
     return 0
 
