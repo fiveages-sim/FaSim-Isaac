@@ -678,7 +678,9 @@ def export_session(
     req_path.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
     try:
         worker = Path(__file__).with_name("_lerobot_export_worker.py")
-        r = subprocess.run([str(py), str(worker), str(req_path)])
+        # -P keeps the script directory off sys.path. This folder has types.py,
+        # which otherwise shadows the standard-library types module.
+        r = subprocess.run([str(py), "-P", str(worker), str(req_path)])
         if r.returncode != 0:
             raise RuntimeError(f"导出失败（worker 退出码 {r.returncode}）")
     finally:
