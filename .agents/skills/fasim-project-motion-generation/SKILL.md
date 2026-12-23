@@ -35,6 +35,8 @@ description: >-
 
 End-to-end authoring and debugging playbook for `environment/fa-project-usd/<Client>/<Project>` scenes driven by `motion-generation` (`robot_action_composer`) with in-process `ros2_control` + `Nav2`.
 
+> **Mandatory ROS Isolation Rule (Background / Headless Physics):** Whenever launching **any** headless or background physics / simulation process (`motion-verify --sim isaac-headless`, headless Pass 1 `motion-generation --record-video`, `launch_scene.py --headless`, or standalone `ROS=fiveages` / `Nav2` checks), **always** set an isolated, unused `ROS_DOMAIN_ID` (e.g. check `/proc/*/environ` on the host and pick an unused non-zero ID such as `73`–`99`; never run on default `0` or blindly reuse another session's ID). Otherwise `/clock`, `/tf`, `ros2_control`, `Nav2`, and `probe_isaac_sim()` will collide with the user's default GUI Isaac Sim / ROS 2 environment. (By contrast, Pass 2 `cinema_render.sh --backend ovrtx` runs pure offline rendering with zero ROS/physics.)
+
 Companion skills (do not duplicate):
 - `fasim-ros2-control-launch` — `ROS2ControlLaunch`, `StateMoveJ` `head_coupling`, `/clock`, dynamic TF, passive EE / suction boundaries, `NavigationLaunch`.
 - `USDA-OCS2-PhysX-Mujoco` — articulation, Robot Assembler, Physics variants.
@@ -173,7 +175,7 @@ Before asking a human to watch GUI Isaac Sim, close the loop automatically in tw
      --task-key transfer_and_rotate_blade \
      --trials 3 --sim isaac-headless --no-keep-sim --timeout 600
    ```
-   - **Always isolate an unused `ROS_DOMAIN_ID`** (e.g. `73`; verify it is free on the host rather than blindly reusing `0` or another session's `42`) when running `--sim isaac-headless`: otherwise `probe_isaac_sim()` attaches to an already-running GUI/headless Isaac Sim from another scene and pollutes the shared ROS graph. If you ever cancel a running `motion-verify` early, inspect `/proc/*/environ` for that `ROS_DOMAIN_ID` and `SIGKILL` any orphaned `launch_scene.py` Kit child (Kit ignores `SIGTERM`) without touching other domains.
+   - **Always isolate an unused `ROS_DOMAIN_ID`** (per the top-level ROS Isolation Rule; check `/proc/*/environ` first and pick an unused non-zero ID rather than default `0` or another session's `42`) for every headless/background physics run (`motion-verify`, headless `motion-generation`, `launch_scene.py`): otherwise `probe_isaac_sim()` attaches to an already-running GUI/headless Isaac Sim and fights with the default environment over `/clock`, `/tf`, `ros2_control`, and `Nav2`. If you cancel a run early, filter `/proc/*/environ` by that exact `ROS_DOMAIN_ID` and `SIGKILL` only its orphaned `launch_scene.py` Kit child (Kit ignores `SIGTERM`) without touching domain `0` or other sessions.
    - **Prefer `--no-keep-sim` for multi-trial runs:** repeated `/reset_simulation` cycles on a single `ROS=fiveages` + `NavigationLaunch` process accumulate reset latency (`67 s → 105 s → 155 s → 269 s`), whereas cold-booting headless Isaac Sim takes ~30 s and auto-cleans GPU processes after every trial.
    - **Check `verify_report.json` metrics:** require `pass_rate = 100%`, small in-hand slip (`max_slip_pos_mm < 10 mm`), positive `min_j67_margin_deg`, `body_back_lean_blocks == []` (`body_x` reported in `base_footprint`, not `world`), and zero `ROTATION_GRIP_LOST`.
 
@@ -181,8 +183,8 @@ Before asking a human to watch GUI Isaac Sim, close the loop automatically in tw
 
 Generate constant-sim-time HD/2K demo videos without slowing physics or drifting grasps by decoupling recording from rendering (`exts/fasim.replicator.sdg` + `robot_action_composer`):
 
-1. **Pass 1 (Physics Record, zero render overhead):** place `<task_stem>.camera.yaml` beside the task YAML (`sample_fps: 60`) and run `motion-generation --record-video` (or `CINEMA_TAKE_DIR=...`). Records all moving rigid-body world transforms into `<take_dir>/{stage_track.npz, cues.json, camera_script.yaml}`.
-2. **Pass 2 (Offline Pure-Visual Render, physics never plays):**
+1. **Pass 1 (Physics Record, zero render overhead):** place `<task_stem>.camera.yaml` beside the task YAML (`sample_fps: 60`) and run `motion-generation --record-video` (or `CINEMA_TAKE_DIR=...`). **When running Pass 1 headless/in background, prefix with an isolated unused `ROS_DOMAIN_ID=<id>`** (same domain for both the headless sim and `motion-generation`) so it never fights with the user's default `ROS_DOMAIN_ID=0` environment. Records all moving rigid-body world transforms into `<take_dir>/{stage_track.npz, cues.json, camera_script.yaml}`.
+2. **Pass 2 (Offline Pure-Visual Render, physics & ROS never run):**
    ```bash
    # One-time isolated OVRTX + OVStage venv setup (never pollutes lerobot_ros2/.venv or Isaac Sim):
    ./exts/fasim.replicator.sdg/scripts/setup_ovrtx_venv.sh   # or ./exts/fasim.replicator.sdg/scripts/sdg.sh setup-ovrtx
