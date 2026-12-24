@@ -27,12 +27,14 @@ DEFAULT_ROS_DISTRO="jazzy"
 # Check Ubuntu version
 if [ -f /etc/os-release ]; then
     . /etc/os-release
-    UBUNTU_VERSION=$(echo $VERSION_ID)
-
-    if [[ "$UBUNTU_VERSION" == "22.04" ]]; then
-        DEFAULT_ROS_DISTRO="humble"
-    elif [[ "$UBUNTU_VERSION" == "24.04" ]]; then
-        DEFAULT_ROS_DISTRO="jazzy"
+    if [ "${ID:-}" = "ubuntu" ] && [[ "${VERSION_ID%%.*}" =~ ^[0-9]+$ ]]; then
+        if (( ${VERSION_ID%%.*} >= 26 )); then
+            DEFAULT_ROS_DISTRO="lyrical"
+        elif (( ${VERSION_ID%%.*} >= 24 )); then
+            DEFAULT_ROS_DISTRO="jazzy"
+        else
+            DEFAULT_ROS_DISTRO="humble"
+        fi
     fi
 fi
 
@@ -46,7 +48,7 @@ fi
 BRIDGE_EXT_PATH="$ISAAC_SIM_ROOT/exts/isaacsim.ros2.core"
 BRIDGE_LIB="$BRIDGE_EXT_PATH/$ROS_DISTRO/lib"
 if [ ! -d "$BRIDGE_LIB" ]; then
-    for _fasim_d in jazzy humble; do
+    for _fasim_d in jazzy lyrical humble; do
         if [ -d "$BRIDGE_EXT_PATH/$_fasim_d/lib" ]; then
             BRIDGE_LIB="$BRIDGE_EXT_PATH/$_fasim_d/lib"
             break

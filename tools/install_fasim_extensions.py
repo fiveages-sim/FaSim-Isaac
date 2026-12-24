@@ -108,8 +108,12 @@ def main():
             raise ValueError("安装后复检失败")
     print("扩展链接与 Kit 依赖校验通过", ", ".join(EXTENSIONS))
     print("已检查", ", ".join(p.name for p in kits))
-    if not any(p.name.endswith("full.newton.kit") for p in kits):
-        print("警告：缺少 full.newton.kit，请核对 newton-physx 启动环境。", file=sys.stderr)
+    has_newton = any(p.name.endswith("full.newton.kit") for p in kits) or any(
+        "isaacsim.physics.newton" in tomllib.loads(p.read_text(encoding="utf-8")).get("dependencies", {})
+        for p in kits
+    )
+    if not has_newton:
+        print("警告：缺少 Newton 支持（未见 full.newton.kit 或 isaacsim.physics.newton 依赖），请核对启动环境。", file=sys.stderr)
     print("实际加载情况须在启动 Isaac 后用 ./exts/fasim.replicator.sdg/scripts/sdg.sh doctor 检查。")
 
 

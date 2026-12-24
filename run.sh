@@ -901,7 +901,13 @@ cd "${ISAACSIM_DIR}" || { print_error "无法进入目录: ${ISAACSIM_DIR}"; exi
 
 if [ "$HEADLESS" -eq 1 ]; then
     if [ "${RUN_PHYSICS_BACKEND}" = "newton" ]; then
-        launch_bin="${ISAACSIM_LAUNCH_NEWTON_STREAMING:-isaac-sim.newton.streaming.sh}"
+        if [ -x "./${ISAACSIM_LAUNCH_NEWTON_STREAMING:-isaac-sim.newton.streaming.sh}" ]; then
+            launch_bin="${ISAACSIM_LAUNCH_NEWTON_STREAMING:-isaac-sim.newton.streaming.sh}"
+        else
+            # Isaac Sim 6.3+ 将 Newton 合并进标准 streaming 启动项，通过 settings 自动切换
+            launch_bin="${ISAACSIM_LAUNCH_STREAMING}"
+            ISAAC_KIT_EXTRA_ARGS+=("--/exts/isaacsim.physics.newton/auto_switch_on_startup=true")
+        fi
         launch_label="Headless Streaming / Newton"
     else
         launch_bin="${ISAACSIM_LAUNCH_STREAMING}"
@@ -909,9 +915,6 @@ if [ "$HEADLESS" -eq 1 ]; then
     fi
     if [ ! -x "./${launch_bin}" ]; then
         print_error "未找到 ${ISAACSIM_DIR}/${launch_bin}"
-        if [ "${RUN_PHYSICS_BACKEND}" = "newton" ]; then
-            print_info "Newton headless 通常随 Isaac Sim 6.x 提供（isaac-sim.newton.streaming.sh）"
-        fi
         exit 1
     fi
     apply_streaming_isolation
@@ -921,13 +924,19 @@ if [ "$HEADLESS" -eq 1 ]; then
         --/exts/omni.kit.livestream.app/primaryStream/streamPort="${STREAM_STREAM_PORT}" \
         "${ISAAC_KIT_EXTRA_ARGS[@]}"
 elif [ "${RUN_PHYSICS_BACKEND}" = "newton" ]; then
-    if [ ! -x "./${ISAACSIM_LAUNCH_NEWTON}" ]; then
-        print_error "未找到 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NEWTON}"
+    if [ -x "./${ISAACSIM_LAUNCH_NEWTON}" ]; then
+        launch_bin="${ISAACSIM_LAUNCH_NEWTON}"
+    elif [ -x "./${ISAACSIM_LAUNCH_NORMAL}" ]; then
+        # Isaac Sim 6.3+ 将 Newton 合并进标准 isaac-sim.sh，通过 settings 自动切换
+        launch_bin="${ISAACSIM_LAUNCH_NORMAL}"
+        ISAAC_KIT_EXTRA_ARGS+=("--/exts/isaacsim.physics.newton/auto_switch_on_startup=true")
+    else
+        print_error "未找到 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NEWTON} 或 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NORMAL}"
         print_info "Newton 通常随 Isaac Sim 6.0+ 提供"
         exit 1
     fi
     print_info "启动 Isaac Sim（Newton）..."
-    "./${ISAACSIM_LAUNCH_NEWTON}" "${ISAAC_KIT_EXTRA_ARGS[@]}"
+    "./${launch_bin}" "${ISAAC_KIT_EXTRA_ARGS[@]}"
 else
     if [ ! -x "./${ISAACSIM_LAUNCH_NORMAL}" ]; then
         print_error "未找到 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NORMAL}"

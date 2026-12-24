@@ -838,7 +838,7 @@ if [ "$INIT_MODE" = "ros2_jazzy" ]; then
             ver_idx=$((ver_idx + 1))
         done
         custom_idx=$ver_idx
-        echo "    ${custom_idx}) 自定义版本号（如 6.2.0）"
+        echo "    ${custom_idx}) 自定义版本号（如 6.3.0）"
         echo
         echo "  [其他]"
         echo "    q) 退出"
@@ -854,7 +854,7 @@ if [ "$INIT_MODE" = "ros2_jazzy" ]; then
                 ;;
             *)
                 if [ "$ver_choice" = "$custom_idx" ]; then
-                    read -rp "输入版本号（例如 6.2.0 或 IsaacSim-6.2.0）: " custom_ver
+                    read -rp "输入版本号（例如 6.3.0 或 IsaacSim-6.3.0）: " custom_ver
                     custom_ver="${custom_ver#IsaacSim-}"
                     custom_ver="${custom_ver#v}"
                     if [ -z "$custom_ver" ]; then

@@ -77,7 +77,7 @@ _fasim_isaac_root="${ISAACSIM_DIR:-${ISAAC_SIM_ROOT:-${HOME}/isaacsim}}"
 _fasim_distro="${ROS_DISTRO:-jazzy}"
 _fasim_bridge="${_fasim_isaac_root}/exts/isaacsim.ros2.core/${_fasim_distro}"
 if [ ! -d "${_fasim_bridge}/share" ]; then
-    for _fasim_d in jazzy humble; do
+    for _fasim_d in jazzy lyrical humble; do
         if [ -d "${_fasim_isaac_root}/exts/isaacsim.ros2.core/${_fasim_d}/share" ]; then
             _fasim_bridge="${_fasim_isaac_root}/exts/isaacsim.ros2.core/${_fasim_d}"
             _fasim_distro="${_fasim_d}"
