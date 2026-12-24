@@ -61,7 +61,7 @@ load_type2 mount：
 - **视觉镜像严格局限在纯视觉子节点**：容器 `pad_left` / `pad_right` 保持正缩放（如 `scale = (1, 1, 1)`），`scale = (-1, 1, 1)` 只能写在视觉子节点（如 `visual` / `jbaa0200000` / `left`）上且关闭其碰撞；同级建 `def Xform "collision_boxes" { token visibility = "invisible" }` 放原生 `def Cube`（局部 `scale` 全正、世界矩阵 `det > 0`）。
 - **Track A `instanceable = true` 与 `mujoco.usda` 联动清理**：
   - 对 instanceable 资产（如 `heavy_carry`），`over` 无法穿透 instance prototype，必须在 `{left,right}/instances.usda` 的原型 mesh 上移除 `PhysicsCollisionAPI` / `PhysicsMeshCollisionAPI` / `convexDecomposition`（保留 `MaterialBindingAPI`）。
-  - 同步检查 `Physics/mujoco.usda` 是否残留该 Pad 的旧 `mesh` 碰撞 `over`：`RG75.usda` 中 `variantSets` 为 `["Physics","flange","side","Pad","Sensors"]`，**`Physics` 强于 `Pad`**，残留 `over` 会在 `Physics=mujoco` 下重新开启视觉 mesh 碰撞，必须一并删除。
+  - 同步检查 `Physics/mujoco.usda` 是否残留该 Pad 的旧 `mesh` 碰撞 `over`：`RG75.usda` 中 `variantSets` 为 `["Physics","flange","side","support","Pad","Sensors"]`，**`Physics` 强于 `Pad`**，残留 `over` 会在 `Physics=mujoco` 下重新开启视觉 mesh 碰撞，必须一并删除。
 
 ### 2. 原生 `def Cube` 必填属性
 
@@ -105,13 +105,14 @@ load_type2 mount：
 ## Agent 清单
 
 ```
-- [ ] 视觉 Mesh 碰撞已关（含 instanceable instances.usda 与 Physics/mujoco.usda 残留 overs）；活跃 Mesh 碰撞数为 0
-- [ ] 容器及所有 Cube 局部 scale > 0、世界矩阵 det > 0；视觉镜像仅在无碰撞视觉子节点
-- [ ] Sym/Asym 已用点云量化验证；对称侧用 Sx @ R @ Sx 生成镜像 Cube
+- [ ] 视觉 Mesh 碰撞已关（含 instanceable instances.usda 与 Physics/mujoco.usda 残留 overs）；活跃视觉 Mesh 碰撞数为 0
+- [ ] 容器及所有碰撞体（`def Cube` / 内联凸包 `def Mesh`）局部 scale > 0、世界矩阵 det > 0；视觉镜像仅在无碰撞视觉子节点
+- [ ] Sym/Asym 已用点云量化验证；对称侧用 Sx @ R @ Sx 生成镜像碰撞体
 - [ ] 细波纹可平面化，但突出卡扣/勾唇与限位凹槽、U 形槽/穿透窗均已分块保留
-- [ ] 清 simulationOwner；Cube 绑 </RG75/Looks/PadMaterials>；不改动 pad_tcp 与视觉点云（< 1e-3 mm）
-- [ ] 不改 Side（除非确认臂间 CAD 并获授权）；默认选中保持不变
-- [ ] 用 pxr 全组合自检 + 真实 2D 截平面 1 mm 局部放大图目视核验；PhysX 验开合
+- [ ] 按 `support` 分组处理 `finger_support`（`extended` 须在 Pad 层自包含 `elongated` 支架），并仅单次登记到 `_RG75Pads_<support>`
+- [ ] 清 simulationOwner；碰撞体绑 </RG75/Looks/PadMaterials>；不改动 pad_tcp 与视觉点云（< 1e-3 mm）
+- [ ] 不改 Side / Support（除非获授权）；默认选中保持不变
+- [ ] 用 pxr 全组合自检（含 `support={所属组,all} × side × Physics`）+ 真实 2D 截平面 1 mm 局部放大图目视核验；PhysX 验开合
 ```
 
 ---

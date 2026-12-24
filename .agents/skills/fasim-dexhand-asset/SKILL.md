@@ -52,24 +52,34 @@ description: >-
 
 ---
 
-## 0. 问诊（先问再改）
+## 0. 交互式问诊（先问再改）
 
-```
-【DexHand 问诊】
-1. 左右源路径？（*_left / *_right 入口 usda）
-2. 目标品牌/型号文件夹名？入口 prim 名？（例 LinkerHand_o7）
-3. 关节前缀？默认 left_hand_ / right_hand_
-4. default Side 用哪只手形态？通常 = 左手
-5. 【必确认】右手镜像轴 / 做法？未确认前禁止套用另一轴
-   - [ ] X 镜像（o6）：link 位姿 X 翻 + 视觉 Sx=-1 + 碰撞 *_xflip；根 (1,1,1)
-   - [ ] Y 镜像（o7 / Xhand1）：PhysX 安全烘焙（§2B / reference §Y / §K2）；根 (1,1,1)；Side/right 关节 Y 镜像 + X/Z 轴 ×Ry(180°)
-   - [ ] 其它
-   禁止：仅靠根负 scale 交付（Play 挂臂会跳）。
-6. 驱动 / mimic：对齐 §0.1（先 maxJointVelocity=500000，再抄 o6/o7 D/K/F）
-7. 自碰：开 + FilteredPairs（仿 Inspire；静位用 Self-Collision Detector 复核）
-8. 碰撞摩擦：PhysicsMaterialAPI 写在 collider 上（勿单独 Material 绝对路径）
-9. 做完删除源左右文件夹？[ ] 是 [ ] 否
-```
+采用**「预检预填 → 分 2 轮渐进点选 → 确认门禁」**机制，不要把静态表单一次性甩给用户：
+
+- **预检预填**：先从用户首句提取左右源路径、目标品牌/型号、入口 prim 名；若已给源路径，先**只读**探查目录结构与关节命名，已确定的项直接跳过。
+- **优先点选组件**：使用内置交互问答工具（Antigravity `ask_question` / Cursor `AskQuestion`），推荐项置顶并标 `(Recommended)`，自定义项交给工具自带 `Other` 输入。无交互工具时退化为同结构的 2 轮精简文本追问。
+- **快车道**：若用户首句已明确全部关键项（含**右手镜像轴**），直接进入**确认门禁**。
+
+### Round 1：核心形态、物理基线与硬门禁（跳过已知项）
+
+| 决策项 | 交互类型 | 选项（首项按预检结果标 `(Recommended)`） |
+|---|---|---|
+| **【必确认】右手镜像轴 / 做法** | 单选（未确认前严禁转换或套用另一轴；禁止仅靠根负 scale 交付） | `Y 镜像（o7 / Xhand1 / L6：PhysX 安全烘焙 §2B / reference §Y / §K2；根 (1,1,1)；Side/right 关节 Y 镜像 + X/Z 轴 ×Ry(180°)）` · `X 镜像（o6：link 位姿 X 翻 + 视觉 Sx=-1 + 碰撞 *_xflip；根 (1,1,1)）` · `先做只读几何审计后再拍板镜像轴` |
+| **`default` Side 形态与关节前缀** | 单选 | `default = 左手；关节前缀 left_hand_ / right_hand_` · `default = 右手；关节前缀 left_hand_ / right_hand_` · `自定义形态或关节前缀（填 Other）` |
+| **物理验收基线** | 单选 | `全套对齐 §0.1 基线（maxJointVelocity=500000 + o6/o7 D/K/F + 自碰与 FilteredPairs + collider 写 PhysicsMaterialAPI）` · `需调整部分驱动 / mimic / 自碰 / 摩擦参数（Round 2 细化）` |
+| **完成后是否删除源左右文件夹** | 单选 | `是，验收后删除源 *_left / *_right 文件夹与临时脚本` · `否，保留源目录（不留在交付目录内）` |
+
+### Round 2：按 Round 1 动态裁剪补问（仅问未定项）
+
+| 决策项 | 触发条件 | 交互类型与选项 |
+|---|---|---|
+| **左右源路径 & 目标命名** | 首句未给齐源 `*_left` / `*_right` 入口 `usda`、目标品牌/型号目录或入口 prim 名（例 `LinkerHand_o7`） | 基于现有目录给出命名候选 + `Other`，或简短追问补齐路径 |
+| **镜像轴拍板** | Round 1 选了「先做只读几何审计后再拍板」 | 完成只读审计并展示坐标/掌心朝向证据后，再弹单选锁定 X 镜像 / Y 镜像 / 其它 |
+| **物理参数自定义项** | Round 1 选了「需调整部分物理参数」 | 多选/追问具体覆盖项（驱动/mimic D/K/F、自碰 FilteredPairs、碰撞摩擦 `PhysicsMaterialAPI`） |
+
+### 确认门禁（开始转换与改文件前必经）
+
+复述确认：**左右源路径、目标目录与入口 prim、已锁定的镜像轴（X/Y）、default Side 与关节前缀、物理基线、源目录清理策略**。通过交互单选（`(Recommended) 确认，开始执行` / `调整部分选项`）或用户明确确认后再开始转换。
 
 **挂载（本 skill 不写臂 EE 细节以外的运控图，联调必查）：**
 
@@ -183,7 +193,7 @@ float physxRigidBody:maxDepenetrationVelocity = 2.0
 
 ```
 - [ ] A. 审计左右源：prim、关节、碰撞负 scale、mimic、Physics
-- [ ] A2. 确认镜像轴（问诊 §5）
+- [ ] A2. 确认镜像轴（§0 Round 1 必确认）
 - [ ] B. 按轴烘焙碰撞 / 形态；根 scale=(1,1,1)；碰撞 det>0
 - [ ] C. 建 Hand/left|right + 共享 Physics/Robot/Sensor
 - [ ] D. Side default|left|right（改名；right 切 Hand/right；Y 轴时关节 Y 镜像 + X/Z 纠转向）

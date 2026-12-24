@@ -208,8 +208,22 @@ kit_profile_candidates() {
 normalize_kit_profile() {
     local backend="${1:-}" profile="${RUN_KIT_PROFILE:-none}"
     [ -n "$profile" ] || profile="none"
+    case "$profile" in
+        newton-physx)
+            print_warn "Kit 档位 ${profile} 为 6.2 旧名，已映射为 6.3 档位 sdg"
+            profile="sdg"
+            ;;
+        newton-physx-min)
+            print_warn "Kit 档位 ${profile} 为 6.2 旧名，已映射为 6.3 档位 newton-no-cudagraph"
+            profile="newton-no-cudagraph"
+            ;;
+        physx-compat|physx-compat-full)
+            print_warn "Kit 档位 ${profile} 为 6.2 旧名，已映射为 6.3 档位 physx-no-sync"
+            profile="physx-no-sync"
+            ;;
+    esac
+    RUN_KIT_PROFILE="$profile"
     if [ "$profile" = "none" ]; then
-        RUN_KIT_PROFILE="none"
         return 0
     fi
     if ! kit_profile_candidates "$backend" | grep -qx -- "$profile"; then
@@ -276,8 +290,28 @@ if [ ! -d "${ISAACSIM_DIR}" ] || [ ! -x "${ISAACSIM_DIR}/python.sh" ]; then
     exit 1
 fi
 
-_ros_distro="${ROS_DISTRO:-jazzy}"
+_ros_distro="${ROS_DISTRO:-}"
+if [ -z "${_ros_distro}" ]; then
+    _ros_distro="jazzy"
+    if [ -f /etc/os-release ]; then
+        _os_id="$(. /etc/os-release && echo "${ID:-}")"
+        _os_ver="$(. /etc/os-release && echo "${VERSION_ID:-}")"
+        if [ "$_os_id" = "ubuntu" ] && [[ "${_os_ver%%.*}" =~ ^[0-9]+$ ]] && (( ${_os_ver%%.*} >= 26 )); then
+            _ros_distro="lyrical"
+        fi
+        unset _os_id _os_ver
+    fi
+fi
 _isaac_ros2_lib="${ISAACSIM_DIR}/exts/isaacsim.ros2.core/${_ros_distro}/lib"
+if [ ! -d "${_isaac_ros2_lib}" ]; then
+    for _d in jazzy lyrical humble; do
+        if [ -d "${ISAACSIM_DIR}/exts/isaacsim.ros2.core/${_d}/lib" ]; then
+            _isaac_ros2_lib="${ISAACSIM_DIR}/exts/isaacsim.ros2.core/${_d}/lib"
+            break
+        fi
+    done
+    unset _d
+fi
 if [ -d "${_isaac_ros2_lib}" ]; then
     export LD_LIBRARY_PATH="${_isaac_ros2_lib}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 fi

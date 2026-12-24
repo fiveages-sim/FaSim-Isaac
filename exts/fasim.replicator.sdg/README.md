@@ -18,7 +18,7 @@
 
 新机按[手册第 1、2 节](../../docs/SDG_HANDBOOK.md#1-拉取仓库并核对分支)获取本分支及配套编排环境，初始化父仓指定的资产提交。W2 另需 robots 内的 Gen2。复现任务时跳过 FaSim 菜单 1、2。
 
-在 FaSim 根目录运行 `./init.sh --install-sdg`、`./init.sh --check-sdg`。使用 `./run.sh` 的 `newton-physx` 预设，先切换到 PhysX 再加载项目场景。G1 等站立策略触发 Play，G1D、W2 直接 Play。另开终端进入扩展目录。
+在 FaSim 根目录运行 `./init.sh --install-sdg`、`./init.sh --check-sdg`。使用 `./run.sh --physics physx --kit-profile sdg` 启动并确认实际引擎为 PhysX 再加载项目场景。G1 等站立策略触发 Play，G1D、W2 直接 Play。另开终端进入扩展目录。
 
 ```bash
 cd ~/FaSim-Isaac/exts/fasim.replicator.sdg

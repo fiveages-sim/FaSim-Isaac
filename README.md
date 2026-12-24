@@ -16,7 +16,7 @@ SDG 支持按机器人、任务和批次管理数据，一键启动项目编排�
 
 ### 已安装 Isaac Sim 时一键安装插件
 
-在仓库根目录运行。参考环境为 Ubuntu 24.04、Python 3.12、ROS 2 Jazzy 和 Isaac Sim 6.2。非默认安装可先执行 `export ISAACSIM_DIR=/实际安装目录`。
+在仓库根目录运行。参考环境为 Ubuntu 24.04、Python 3.12、ROS 2 Jazzy 和 Isaac Sim 6.3。非默认安装可先执行 `export ISAACSIM_DIR=/实际安装目录`。
 
 ```bash
 ./init.sh --install-sdg
@@ -29,7 +29,7 @@ SDG 支持按机器人、任务和批次管理数据，一键启动项目编排�
 
 W2、G1D 使用支持项目发现的 composer，原有 SDG 机器人键和任务键不变。先按[手册第 7 节](docs/SDG_HANDBOOK.md#7-motion-generation-接入接口物体和流程)核对 composer 版本、机器人键、编排任务和场景预设，再做一键编排与采集预检。
 
-1. 在 FaSim 根目录执行 `./run.sh --physics newton --kit-profile newton-physx`。启动完成后**先切换并确认实际引擎为 PhysX，再打开任务 YAML 的 `scene_usda`**。W2 接力选 `env/W2/default.usda`，G1D 试管选 `env/G1D/default.usda`，G1 仍选 `env/G1/room.usda`。每次重启重复此顺序。
+1. 在 FaSim 根目录执行 `./run.sh --physics physx --kit-profile sdg`（6.3 默认统一入口即以 PhysX 启动；若仍用 6.2 则需先确认/切回 PhysX）。启动完成后确认实际引擎为 PhysX，再打开任务 YAML 的 `scene_usda`。W2 接力选 `env/W2/default.usda`，G1D 试管选 `env/G1D/default.usda`，G1 仍选 `env/G1/room.usda`。每次重启重复此顺序。
 2. G1D 和 W2 直接 Play。双足 G1 按手册第 13 节让站立策略触发 Play。`ROS=fiveages` 已启动内部控制器时，避免为同一机器人再启动外部控制器。
 3. 另开终端回到仓库根目录，执行以下命令。`motion --check` 验证任务映射和编排接口导入，不发送动作。
 
@@ -106,13 +106,13 @@ git -C robots submodule status -- humanoid/FiveAges/Gen2
 
 #### 操作 4：配置 Isaac ROS2 Jazzy Workspace
 
-可选 Isaac Sim 版本（菜单会查询 GitHub 最新 3 个稳定 tag，失败则回退 `config/fa_sim.conf`），下载对应 ROS workspaces，提取 `jazzy_ws` 到 `isaac_jazzy_ws/`，安装 rosdep / colcon 依赖，构建工作空间并写入 `~/.bashrc`。也可通过环境变量指定：`ISAAC_SIM_VERSION=6.2.0 ./init.sh`
+可选 Isaac Sim 版本（菜单会查询 GitHub 最新 3 个稳定 tag，失败则回退 `config/fa_sim.conf`），下载对应 ROS workspaces，提取 `jazzy_ws` 到 `isaac_jazzy_ws/`，安装 rosdep / colcon 依赖，构建工作空间并写入 `~/.bashrc`。也可通过环境变量指定：`ISAAC_SIM_VERSION=6.3.0 ./init.sh`
 
 #### 操作 5：安装完整扩展、环境隔离和脚本静默
 
 只改本机 Isaac 安装目录（默认 `${HOME}/isaacsim`，可用 `ISAACSIM_DIR` 覆盖），不拉子模块、不构建 ROS 工作空间。重装 Isaac 后需要再选一次。正在运行的 Isaac 要重启后才生效。
 
-- **舵轮控制节点**：`exts/fasim.steering.nodes` → `extsUser/`，写入 full / Newton / streaming kit。Linkhou / Taku 用 `SwerveController`，避免 ScriptNode 关掉 Action Graph。
+- **舵轮控制节点**：`exts/fasim.steering.nodes` → `extsUser/`，写入 full / fabric / streaming kit（兼容 6.2 的 newton kit）。Linkhou / Taku 用 `SwerveController`，避免 ScriptNode 关掉 Action Graph。
 - **ROS2 Control 节点**：`exts/fasim.ros2.nodes` → `extsUser/`，同上 kit。提供 `ROS2ControlLaunch`（in-process ControllerManager / emit_control，G1D·G1·W2 等）。
 - **SDG 扩展**：`exts/fasim.replicator.sdg` → `extsUser/`，写入所用 kit 的扩展依赖。启动后用 `sdg.sh doctor` 检查通信。
 - **ROS / pink 策略**：`./run.sh` 设 `FASIM_FULL_HOST_ROS=1`——保留完整 `/opt/ros` LD+AMENT（workspace 在前），只清 PYTHONPATH，并请求禁用 `isaacsim.robot_motion.pink*`（与 apt pinocchio/eigenpy 冲突）。原版 `isaac-sim.sh` 仍走强隔离（剥掉 `/opt/ros` LD），好让 pink 示例能开。
@@ -132,16 +132,18 @@ git -C robots submodule status -- humanoid/FiveAges/Gen2
 启动时先展示已保存的默认配置，再选：
 
 1. **使用已选默认配置**（直接启动）
-2. **重新选择**：物理引擎 PhysX/Newton、CPU performance、ROS2 工作空间（及 headless 实例号）
+2. **重新选择**：物理引擎 PhysX/Newton、GUI Fabric 模式开关（`isaac-sim.sh` / `isaac-sim.fabric.sh`）、CPU performance、ROS2 工作空间、Kit 预设档位（及 headless 实例号）
 
 重新选择后可写入 `config/fa_sim.local.conf` 作为下次默认。
 
-以下为通用启动示例。SDG 任务按上方「运行第一轮」的顺序启动，先确认 PhysX，再打开场景。
+以下为通用启动示例（6.3 起 PhysX 与 Newton 统一通过 `isaac-sim.sh` / `isaac-sim.streaming.sh` 启动，并通过启动参数选择默认激活引擎；GUI 下按需加 `--fabric` 启用 `isaac-sim.fabric.sh`）。SDG 任务按上方「运行第一轮」的顺序启动，先确认 PhysX，再打开场景。
 
 ```bash
 ./run.sh -y --physics physx --cpu auto --ros-ws ~/ros2_ws
-./run_headless.sh -y --physics newton --instance 1   # → isaac-sim.newton.streaming.sh
-./run_headless.sh -y --physics physx --instance 0    # → isaac-sim.streaming.sh
+./run.sh -y --physics physx --fabric                 # → isaac-sim.fabric.sh
+./run.sh -y --physics physx --kit-profile sdg        # → SDG 采集推荐档位
+./run_headless.sh -y --physics newton --instance 1   # → isaac-sim.streaming.sh（Newton）
+./run_headless.sh -y --physics physx --instance 0    # → isaac-sim.streaming.sh（PhysX）
 ```
 
 另：若 `RMW_IMPLEMENTATION=rmw_zenoh_cpp`，自动启动 Zenoh router，退出时清理。

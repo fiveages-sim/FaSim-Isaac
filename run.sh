@@ -22,6 +22,7 @@ FA_SIM_LOCAL_CONFIG="${SCRIPT_DIR}/config/fa_sim.local.conf"
 
 HEADLESS=0
 CLI_PHYSICS=""
+CLI_FABRIC=""
 CLI_CPU=""
 CLI_ROS_WS=""
 CLI_INSTANCE=""
@@ -36,19 +37,22 @@ NONINTERACTIVE=0
 usage() {
     cat <<'EOF'
 用法:
-  ./run.sh              # 普通 GUI 启动（交互选配置）
-  ./run_headless.sh     # Headless Streaming（交互选配置）
+  ./run.sh              # 普通 GUI 启动（默认 isaac-sim.sh，交互选配置）
+  ./run_headless.sh     # Headless Streaming（isaac-sim.streaming.sh）
 
 选项（可跳过交互）:
-  --headless            Headless Streaming
+  --headless            Headless Streaming（isaac-sim.streaming.sh）
   --usd PATH            启动后自动打开指定的 USD/USDA 场景（并启用 sim_control）
   --autoplay            与 --usd 配合使用，打开场景后自动 Play
   --no-atm              不启动 arms_target_manager 伴随进程
   --physics physx|newton
+                        启动时默认激活的物理引擎（6.3 统一入口，视口内可随时切换）
+  --fabric              仅 GUI 生效：使用 isaac-sim.fabric.sh 启动（Fabric 模式）
+  --no-fabric           仅 GUI 生效：使用标准 isaac-sim.sh 启动（默认）
   --cpu 0|1|auto        CPU performance（0=跳过）
   --ros-ws PATH         默认加载的 ROS2 工作空间（含 install/setup.bash）
   --instance N          Headless 实例序号（端口 / ROS_DOMAIN_ID）
-  --kit-profile NAME    Kit settings 预设档位（默认 none）
+  --kit-profile NAME    Kit settings 预设档位（默认 none；--list-kit-profiles 查看）
   --asset-region none|us|china
                         Isaac 资产区：none=不改环境变量；china=国内镜像；
                         us=切回主站（会 unset ISAACSIM_ASSET_ROOT）
@@ -63,6 +67,12 @@ while [ $# -gt 0 ]; do
         --headless) HEADLESS=1; shift ;;
         --physics)
             CLI_PHYSICS="${2:-}"; shift 2
+            ;;
+        --fabric)
+            CLI_FABRIC=1; shift
+            ;;
+        --no-fabric)
+            CLI_FABRIC=0; shift
             ;;
         --cpu)
             CLI_CPU="${2:-}"; shift 2
@@ -134,6 +144,7 @@ fi
 _SDG_PATHS="$(python3 "${SCRIPT_DIR}/exts/fasim.replicator.sdg/scripts/local_paths.py" --shell)" || exit 1
 eval "$_SDG_PATHS"
 unset _SDG_PATHS
+_ENV_ISAACSIM_DIR="${ISAACSIM_DIR:-}"
 # shellcheck source=config/fa_sim.conf
 source "$FA_SIM_CONFIG"
 if [ -f "$FA_SIM_LOCAL_CONFIG" ]; then
@@ -141,24 +152,29 @@ if [ -f "$FA_SIM_LOCAL_CONFIG" ]; then
     source "$FA_SIM_LOCAL_CONFIG"
     print_info "已加载本机覆盖: config/fa_sim.local.conf"
 fi
+if [ -n "$_ENV_ISAACSIM_DIR" ]; then
+    ISAACSIM_DIR="$_ENV_ISAACSIM_DIR"
+fi
+unset _ENV_ISAACSIM_DIR
 
 if [ "${LIST_KIT_PROFILES:-0}" = "1" ]; then
     echo "可用 kit 预设档位（--kit-profile NAME）:"
-    printf '  %-22s %-7s %s\n' "none" "-" "不追加任何 settings 覆盖"
+    printf '  %-22s %-7s %s\n' "none" "all" "不追加任何 settings 覆盖（沿用 6.3 默认配置）"
     for _p in $(printf '%s\n' "${!ISAAC_KIT_PROFILE_DESC[@]}" | sort); do
         case "$_p" in
             newton-*) _tag="newton" ;;
             physx-*)  _tag="physx" ;;
-            *)        _tag="-" ;;
+            *)        _tag="all" ;;
         esac
         printf '  %-22s %-7s %s\n' "$_p" "$_tag" "${ISAAC_KIT_PROFILE_DESC[$_p]}"
     done
-    echo "  （newton-* 仅用于 --physics newton，physx-* 仅用于 --physics physx）"
+    echo "  （all 通用；newton-* 仅用于 --physics newton，physx-* 仅用于 --physics physx）"
     exit 0
 fi
 
 # 交互默认值（local.conf / 环境变量可覆盖）
 RUN_PHYSICS_BACKEND="${RUN_PHYSICS_BACKEND:-physx}"
+RUN_FABRIC_MODE="${RUN_FABRIC_MODE:-0}"
 RUN_SET_CPU_PERFORMANCE="${RUN_SET_CPU_PERFORMANCE:-auto}"
 RUN_ROS2_WS="${RUN_ROS2_WS:-${HOME}/ros2_ws}"
 RUN_ISAAC_ROS_WS="${RUN_ISAAC_ROS_WS:-${SCRIPT_DIR}/${ISAAC_JAZZY_WS_NAME:-isaac_jazzy_ws}}"
@@ -268,6 +284,14 @@ normalize_physics() {
     esac
 }
 
+normalize_bool() {
+    case "${1,,}" in
+        0|false|no|off|n) echo 0 ;;
+        1|true|yes|on|y) echo 1 ;;
+        *) echo "" ;;
+    esac
+}
+
 normalize_cpu() {
     case "${1,,}" in
         0|false|no|off|n) echo 0 ;;
@@ -306,6 +330,7 @@ save_local_conf() {
             echo "ISAACSIM_DIR=\"${ISAACSIM_DIR}\""
         fi
         echo "RUN_PHYSICS_BACKEND=\"${RUN_PHYSICS_BACKEND}\""
+        echo "RUN_FABRIC_MODE=\"${RUN_FABRIC_MODE:-0}\""
         echo "RUN_KIT_PROFILE=\"${RUN_KIT_PROFILE:-none}\""
         echo "RUN_SET_CPU_PERFORMANCE=\"${RUN_SET_CPU_PERFORMANCE}\""
         echo "RUN_ROS2_WS=\"${RUN_ROS2_WS}\""
@@ -316,7 +341,7 @@ save_local_conf() {
             while IFS= read -r line || [ -n "$line" ]; do
                 case "$line" in
                     ''|\#*) continue ;;
-                    ISAACSIM_DIR=*|RUN_PHYSICS_BACKEND=*|RUN_KIT_PROFILE=*|RUN_SET_CPU_PERFORMANCE=*|RUN_ROS2_WS=*|RUN_ISAAC_ROS_WS=*|RUN_ASSET_REGION_PROFILE=*|RUN_SAVE_LOCAL=*)
+                    ISAACSIM_DIR=*|RUN_PHYSICS_BACKEND=*|RUN_FABRIC_MODE=*|RUN_KIT_PROFILE=*|RUN_SET_CPU_PERFORMANCE=*|RUN_ROS2_WS=*|RUN_ISAAC_ROS_WS=*|RUN_ASSET_REGION_PROFILE=*|RUN_SAVE_LOCAL=*)
                         continue
                         ;;
                     unset\ PYTHONPATH*|unset\ PYTHONPATH|PYTHONPATH=*)
@@ -345,6 +370,13 @@ print_config_summary() {
     local title="${1:-已保存的默认配置}"
     echo -e "${CYAN}${title}:${NC}"
     echo "  物理:     ${RUN_PHYSICS_BACKEND}"
+    if [ "$HEADLESS" -eq 0 ]; then
+        if [ "${RUN_FABRIC_MODE:-0}" = "1" ]; then
+            echo "  Fabric:   开（${ISAACSIM_LAUNCH_FABRIC:-isaac-sim.fabric.sh}）"
+        else
+            echo "  Fabric:   关（${ISAACSIM_LAUNCH_NORMAL:-isaac-sim.sh}）"
+        fi
+    fi
     echo "  CPU:      ${RUN_SET_CPU_PERFORMANCE}"
     echo "  ROS2 WS:  ${RUN_ROS2_WS}"
     echo "  Kit预设:  ${RUN_KIT_PROFILE:-none}"
@@ -363,6 +395,12 @@ apply_cli_overrides() {
             exit 1
         fi
         RUN_PHYSICS_BACKEND="$ans"
+    fi
+    if [ -n "$CLI_FABRIC" ]; then
+        RUN_FABRIC_MODE="$CLI_FABRIC"
+        if [ "$HEADLESS" -eq 1 ] && [ "$RUN_FABRIC_MODE" = "1" ]; then
+            print_warn "--fabric 仅对 GUI 模式生效；Headless 模式仍使用 ${ISAACSIM_LAUNCH_STREAMING:-isaac-sim.streaming.sh}"
+        fi
     fi
     if [ -n "$CLI_CPU" ]; then
         ans="$(normalize_cpu "$CLI_CPU")"
@@ -415,11 +453,25 @@ kit_profile_candidates() {
 }
 
 normalize_kit_profile() {
-    # 档位与物理后端不匹配时回退 none（比如从 newton 切到 physx）
+    # 兼容 6.2 旧档位名并迁移到 6.3 档位；若与物理后端不匹配则回退 none
     local backend="${1:-}" profile="${RUN_KIT_PROFILE:-none}"
     [ -n "$profile" ] || profile="none"
+    case "$profile" in
+        newton-physx)
+            print_warn "Kit 档位 ${profile} 为 6.2 旧名，已映射为 6.3 档位 sdg"
+            profile="sdg"
+            ;;
+        newton-physx-min)
+            print_warn "Kit 档位 ${profile} 为 6.2 旧名，已映射为 6.3 档位 newton-no-cudagraph"
+            profile="newton-no-cudagraph"
+            ;;
+        physx-compat|physx-compat-full)
+            print_warn "Kit 档位 ${profile} 为 6.2 旧名，已映射为 6.3 档位 physx-no-sync"
+            profile="physx-no-sync"
+            ;;
+    esac
+    RUN_KIT_PROFILE="$profile"
     if [ "$profile" = "none" ]; then
-        RUN_KIT_PROFILE="none"
         return 0
     fi
     if ! kit_profile_candidates "$backend" | grep -qx -- "$profile"; then
@@ -433,8 +485,8 @@ prompt_reselect_config() {
 
     # --- Physics ---
     phys_default="${RUN_PHYSICS_BACKEND}"
-    echo "物理引擎:"
-    echo "  1) PhysX（普通）"
+    echo "物理引擎（启动时默认激活；6.3 可在视口内随时切换）:"
+    echo "  1) PhysX（默认）"
     echo "  2) Newton"
     prompt_choice "选择 [1/2]" "$( [ "$phys_default" = newton ] && echo 2 || echo 1 )"
     ans="$(normalize_physics "$REPLY")"
@@ -443,6 +495,23 @@ prompt_reselect_config() {
         exit 1
     fi
     RUN_PHYSICS_BACKEND="$ans"
+
+    # --- Fabric (GUI only) ---
+    if [ "$HEADLESS" -eq 0 ]; then
+        echo ""
+        echo "GUI 启动入口（Fabric 编辑器适配）:"
+        echo "  1) 标准模式（${ISAACSIM_LAUNCH_NORMAL:-isaac-sim.sh}，推荐）"
+        echo "  2) Fabric 模式（${ISAACSIM_LAUNCH_FABRIC:-isaac-sim.fabric.sh}）"
+        prompt_choice "选择 [1/2]" "$( [ "${RUN_FABRIC_MODE:-0}" = "1" ] && echo 2 || echo 1 )"
+        case "${REPLY,,}" in
+            1|no|off|normal|standard|n) RUN_FABRIC_MODE=0 ;;
+            2|yes|on|fabric|y) RUN_FABRIC_MODE=1 ;;
+            *)
+                print_error "无效选项: $REPLY"
+                exit 1
+                ;;
+        esac
+    fi
 
     # --- CPU ---
     cpu_default="${RUN_SET_CPU_PERFORMANCE}"
@@ -518,6 +587,7 @@ prompt_reselect_config() {
         fi
     else
         RUN_KIT_PROFILE="$ans"
+        normalize_kit_profile "$RUN_PHYSICS_BACKEND"
     fi
 
     # --- Isaac 资产区（Asset Region Profile）---
@@ -564,6 +634,8 @@ interactive_config() {
     # 规范化已加载默认
     ans="$(normalize_physics "${RUN_PHYSICS_BACKEND}")"
     RUN_PHYSICS_BACKEND="${ans:-physx}"
+    ans="$(normalize_bool "${RUN_FABRIC_MODE:-0}")"
+    RUN_FABRIC_MODE="${ans:-0}"
     ans="$(normalize_cpu "${RUN_SET_CPU_PERFORMANCE}")"
     RUN_SET_CPU_PERFORMANCE="${ans:-auto}"
     ans="$(normalize_asset_region "${RUN_ASSET_REGION_PROFILE:-none}")"
@@ -592,7 +664,7 @@ interactive_config() {
 
     if [ "$NONINTERACTIVE" -eq 1 ]; then
         reselect=0
-    elif [ -n "$CLI_PHYSICS$CLI_CPU$CLI_ROS_WS$CLI_INSTANCE$CLI_KIT_PROFILE$CLI_ASSET_REGION$CLI_USD" ]; then
+    elif [ -n "$CLI_PHYSICS$CLI_FABRIC$CLI_CPU$CLI_ROS_WS$CLI_INSTANCE$CLI_KIT_PROFILE$CLI_ASSET_REGION$CLI_USD" ]; then
         # 命令行已指定部分项：不再进菜单，直接用（默认 + 覆盖）
         reselect=0
     else
@@ -842,6 +914,125 @@ apply_asset_region_profile() {
     esac
 }
 
+detect_default_ros_distro() {
+    if [ -n "${ROS_DISTRO:-}" ]; then
+        echo "${ROS_DISTRO}"
+        return 0
+    fi
+    local default_distro="jazzy"
+    if [ -f /etc/os-release ]; then
+        local os_id="" os_ver=""
+        # shellcheck disable=SC1091
+        os_id="$(. /etc/os-release && echo "${ID:-}")"
+        # shellcheck disable=SC1091
+        os_ver="$(. /etc/os-release && echo "${VERSION_ID:-}")"
+        if [ "$os_id" = "ubuntu" ] && [[ "${os_ver%%.*}" =~ ^[0-9]+$ ]]; then
+            if (( ${os_ver%%.*} >= 26 )); then
+                default_distro="lyrical"
+            elif (( ${os_ver%%.*} >= 24 )); then
+                default_distro="jazzy"
+            else
+                default_distro="humble"
+            fi
+        fi
+    fi
+    echo "$default_distro"
+}
+
+resolve_launch_target() {
+    # 根据 HEADLESS / RUN_FABRIC_MODE / RUN_PHYSICS_BACKEND 解析 6.3 统一启动脚本，
+    # 并在需要时向 ISAAC_KIT_EXTRA_ARGS 追加物理引擎默认启动参数（兼顾 6.2 独立脚本）。
+    LAUNCH_BIN=""
+    LAUNCH_LABEL=""
+
+    local has_legacy_newton=0
+    local has_legacy_newton_streaming=0
+    [ -x "${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NEWTON:-isaac-sim.newton.sh}" ] && has_legacy_newton=1
+    [ -x "${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NEWTON_STREAMING:-isaac-sim.newton.streaming.sh}" ] && has_legacy_newton_streaming=1
+
+    if [ "$HEADLESS" -eq 1 ]; then
+        if [ "${RUN_PHYSICS_BACKEND}" = "newton" ]; then
+            if [ "$has_legacy_newton_streaming" -eq 1 ]; then
+                LAUNCH_BIN="${ISAACSIM_LAUNCH_NEWTON_STREAMING:-isaac-sim.newton.streaming.sh}"
+            else
+                # Isaac Sim 6.3+ 将 Newton 合并进标准 streaming 启动项，通过 settings 自动切换
+                LAUNCH_BIN="${ISAACSIM_LAUNCH_STREAMING}"
+                ISAAC_KIT_EXTRA_ARGS+=(
+                    "--/exts/isaacsim.physics.newton/auto_switch_on_startup=true"
+                    "--/exts/isaacsim.core.simulation_manager/default_engine=newton"
+                )
+            fi
+            LAUNCH_LABEL="Headless Streaming / Newton"
+        else
+            LAUNCH_BIN="${ISAACSIM_LAUNCH_STREAMING}"
+            if [ "$has_legacy_newton_streaming" -eq 0 ]; then
+                ISAAC_KIT_EXTRA_ARGS+=(
+                    "--/exts/isaacsim.physics.newton/auto_switch_on_startup=false"
+                    "--/exts/isaacsim.core.simulation_manager/default_engine=physx"
+                )
+            fi
+            LAUNCH_LABEL="Headless Streaming / PhysX"
+        fi
+        if [ ! -x "${ISAACSIM_DIR}/${LAUNCH_BIN}" ]; then
+            print_error "未找到 ${ISAACSIM_DIR}/${LAUNCH_BIN}"
+            exit 1
+        fi
+        return 0
+    fi
+
+    if [ "${RUN_FABRIC_MODE:-0}" = "1" ]; then
+        LAUNCH_BIN="${ISAACSIM_LAUNCH_FABRIC:-isaac-sim.fabric.sh}"
+        if [ ! -x "${ISAACSIM_DIR}/${LAUNCH_BIN}" ]; then
+            print_error "未找到 ${ISAACSIM_DIR}/${LAUNCH_BIN}（--fabric 需 Isaac Sim 6.3+；可改用 --no-fabric）"
+            exit 1
+        fi
+        if [ "${RUN_PHYSICS_BACKEND}" = "newton" ]; then
+            ISAAC_KIT_EXTRA_ARGS+=(
+                "--/exts/isaacsim.physics.newton/auto_switch_on_startup=true"
+                "--/exts/isaacsim.core.simulation_manager/default_engine=newton"
+            )
+            LAUNCH_LABEL="GUI / Fabric / Newton"
+        else
+            ISAAC_KIT_EXTRA_ARGS+=(
+                "--/exts/isaacsim.physics.newton/auto_switch_on_startup=false"
+                "--/exts/isaacsim.core.simulation_manager/default_engine=physx"
+            )
+            LAUNCH_LABEL="GUI / Fabric / PhysX"
+        fi
+        return 0
+    fi
+
+    if [ "${RUN_PHYSICS_BACKEND}" = "newton" ]; then
+        if [ "$has_legacy_newton" -eq 1 ]; then
+            LAUNCH_BIN="${ISAACSIM_LAUNCH_NEWTON}"
+        elif [ -x "${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NORMAL}" ]; then
+            # Isaac Sim 6.3+ 将 Newton 合并进标准 isaac-sim.sh，通过 settings 自动切换
+            LAUNCH_BIN="${ISAACSIM_LAUNCH_NORMAL}"
+            ISAAC_KIT_EXTRA_ARGS+=(
+                "--/exts/isaacsim.physics.newton/auto_switch_on_startup=true"
+                "--/exts/isaacsim.core.simulation_manager/default_engine=newton"
+            )
+        else
+            print_error "未找到 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NORMAL} 或 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NEWTON}"
+            exit 1
+        fi
+        LAUNCH_LABEL="GUI / Newton"
+    else
+        if [ ! -x "${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NORMAL}" ]; then
+            print_error "未找到 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NORMAL}"
+            exit 1
+        fi
+        LAUNCH_BIN="${ISAACSIM_LAUNCH_NORMAL}"
+        if [ "$has_legacy_newton" -eq 0 ]; then
+            ISAAC_KIT_EXTRA_ARGS+=(
+                "--/exts/isaacsim.physics.newton/auto_switch_on_startup=false"
+                "--/exts/isaacsim.core.simulation_manager/default_engine=physx"
+            )
+        fi
+        LAUNCH_LABEL="GUI / PhysX"
+    fi
+}
+
 # --- main ---
 interactive_config
 set_cpu_performance
@@ -871,8 +1062,17 @@ if [ ! -d "${ISAACSIM_DIR}" ]; then
     exit 1
 fi
 
-_ros_distro="${ROS_DISTRO:-jazzy}"
+_ros_distro="$(detect_default_ros_distro)"
 _isaac_ros2_lib="${ISAACSIM_DIR}/exts/isaacsim.ros2.core/${_ros_distro}/lib"
+if [ ! -d "${_isaac_ros2_lib}" ]; then
+    for _d in jazzy lyrical humble; do
+        if [ -d "${ISAACSIM_DIR}/exts/isaacsim.ros2.core/${_d}/lib" ]; then
+            _isaac_ros2_lib="${ISAACSIM_DIR}/exts/isaacsim.ros2.core/${_d}/lib"
+            break
+        fi
+    done
+    unset _d
+fi
 if [ -d "${_isaac_ros2_lib}" ]; then
     export LD_LIBRARY_PATH="${_isaac_ros2_lib}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
     print_info "已加入 Isaac ROS2 lib: ${_isaac_ros2_lib}"
@@ -884,6 +1084,7 @@ build_isaac_excluded_ext_args
 if [ "${#ISAAC_EXCLUDED_EXTS[@]}" -gt 0 ]; then
     print_info "禁用冲突扩展: ${ISAAC_EXCLUDED_EXTS[*]}"
 fi
+resolve_launch_target
 build_isaac_setting_args
 if [ -n "$CLI_USD" ]; then
     ISAAC_KIT_EXTRA_ARGS+=("--enable" "isaacsim.ros2.sim_control")
@@ -895,53 +1096,19 @@ if [ "${#ISAAC_KIT_SETTINGS[@]}" -gt 0 ]; then
     print_info "Kit 手工覆盖: ${ISAAC_KIT_SETTINGS[*]}"
 fi
 enable_crash_debug
+print_info "启动目标: ${LAUNCH_BIN}（${LAUNCH_LABEL}）"
 print_info "kit 额外参数: ${ISAAC_KIT_EXTRA_ARGS[*]:-无}"
 
 cd "${ISAACSIM_DIR}" || { print_error "无法进入目录: ${ISAACSIM_DIR}"; exit 1; }
 
 if [ "$HEADLESS" -eq 1 ]; then
-    if [ "${RUN_PHYSICS_BACKEND}" = "newton" ]; then
-        if [ -x "./${ISAACSIM_LAUNCH_NEWTON_STREAMING:-isaac-sim.newton.streaming.sh}" ]; then
-            launch_bin="${ISAACSIM_LAUNCH_NEWTON_STREAMING:-isaac-sim.newton.streaming.sh}"
-        else
-            # Isaac Sim 6.3+ 将 Newton 合并进标准 streaming 启动项，通过 settings 自动切换
-            launch_bin="${ISAACSIM_LAUNCH_STREAMING}"
-            ISAAC_KIT_EXTRA_ARGS+=("--/exts/isaacsim.physics.newton/auto_switch_on_startup=true")
-        fi
-        launch_label="Headless Streaming / Newton"
-    else
-        launch_bin="${ISAACSIM_LAUNCH_STREAMING}"
-        launch_label="Headless Streaming / PhysX"
-    fi
-    if [ ! -x "./${launch_bin}" ]; then
-        print_error "未找到 ${ISAACSIM_DIR}/${launch_bin}"
-        exit 1
-    fi
     apply_streaming_isolation
-    print_info "启动 Isaac Sim（${launch_label}）..."
-    "./${launch_bin}" \
+    print_info "启动 Isaac Sim（${LAUNCH_LABEL}）..."
+    "./${LAUNCH_BIN}" \
         --/exts/omni.kit.livestream.app/primaryStream/signalPort="${STREAM_SIGNAL_PORT}" \
         --/exts/omni.kit.livestream.app/primaryStream/streamPort="${STREAM_STREAM_PORT}" \
         "${ISAAC_KIT_EXTRA_ARGS[@]}"
-elif [ "${RUN_PHYSICS_BACKEND}" = "newton" ]; then
-    if [ -x "./${ISAACSIM_LAUNCH_NEWTON}" ]; then
-        launch_bin="${ISAACSIM_LAUNCH_NEWTON}"
-    elif [ -x "./${ISAACSIM_LAUNCH_NORMAL}" ]; then
-        # Isaac Sim 6.3+ 将 Newton 合并进标准 isaac-sim.sh，通过 settings 自动切换
-        launch_bin="${ISAACSIM_LAUNCH_NORMAL}"
-        ISAAC_KIT_EXTRA_ARGS+=("--/exts/isaacsim.physics.newton/auto_switch_on_startup=true")
-    else
-        print_error "未找到 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NEWTON} 或 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NORMAL}"
-        print_info "Newton 通常随 Isaac Sim 6.0+ 提供"
-        exit 1
-    fi
-    print_info "启动 Isaac Sim（Newton）..."
-    "./${launch_bin}" "${ISAAC_KIT_EXTRA_ARGS[@]}"
 else
-    if [ ! -x "./${ISAACSIM_LAUNCH_NORMAL}" ]; then
-        print_error "未找到 ${ISAACSIM_DIR}/${ISAACSIM_LAUNCH_NORMAL}"
-        exit 1
-    fi
-    print_info "启动 Isaac Sim（PhysX / 普通）..."
-    "./${ISAACSIM_LAUNCH_NORMAL}" "${ISAAC_KIT_EXTRA_ARGS[@]}"
+    print_info "启动 Isaac Sim（${LAUNCH_LABEL}）..."
+    "./${LAUNCH_BIN}" "${ISAAC_KIT_EXTRA_ARGS[@]}"
 fi

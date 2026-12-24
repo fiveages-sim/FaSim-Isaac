@@ -64,8 +64,22 @@ name: fasim-rg75-pad-convert-examples
 
 ---
 
+## heavy_type9 — Track C2 + `support=extended`（加长三孔支架 + 内联凸包 Mesh + `pad_tcp`）
+
+**支架分组：** `_RG75Pads_extended`（自包含 `elongated` 支架覆写 + `Post`/`Foot` 凸包碰撞，确保 `support=extended` 与 `support=all` 一致）。  
+**要点：** `lower.usdc` / `upper.usdc` 对齐加长支架三孔；碰撞体直接内联在 `heavy_type9.usda` 的 `collision_boxes` 中（凸包 `def Mesh` 保留 5° 勾唇与开口槽）；`pad_tcp` 朝向对齐 `heavy_type7`（Z180 + 5°）供 `ee_tip` 控制帧使用。
+
+---
+
+## hook_type — Track C2 + `support=extended` + 闭合限位隔离
+
+**支架分组：** `_RG75Pads_extended`（对齐加长支架第一孔，自包含 `elongated` 支架）。  
+**要点：** 因钩爪完全闭合易自干涉，另建 `closure.usda` 并经 `RG75.usda` 内的 `_RG75HookClosure` / `_RG75HookLimits` 仅在 `support={extended,all} + Pad=hook_type` 时抬高关节闭合下限（`0.00288708`），不污染其它 Pad。
+
+---
+
 ## 下一款怎么开
 
-1. SKILL 问诊表填完 → 宣布 Track。  
+1. 完成 SKILL §0 交互式问诊与确认门禁 → 宣布 `support` 分组与 Track。  
 2. 打开对应 `track-*.md` + 本文件最近似例。  
-3. Diff 检查 Side / RG75 根 / 父机边界。
+3. Diff 检查 `_RG75Pads_*` 分组登记、Side / Support / RG75 根 / 父机边界。

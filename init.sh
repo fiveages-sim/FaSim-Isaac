@@ -1322,6 +1322,7 @@ install_isaac_script_silence() {
     fi
     for kit in \
         "${isaac_dir}/apps/isaacsim.exp.full.kit" \
+        "${isaac_dir}/apps/isaacsim.exp.full.fabric.kit" \
         "${isaac_dir}/apps/isaacsim.exp.full.newton.kit"
     do
         [ -f "$kit" ] || continue

@@ -17,12 +17,12 @@ Golden：`type1/`（`pad.usdc`）、`detector_type1/`（`payload.usda` + `pad.us
 
 ## 步骤
 
-1. 确认问诊：purpose 名、TF 来源、碰撞策略、有无 Sensor。
+1. 确认问诊：`support` 支架分组、purpose 名、TF 来源、碰撞策略、有无 Sensor。
 2. 放入 `payloads/Pad/<purpose>/`（`pad.usdc` + `<purpose>.usda` 或 `payload.usda`）。
 3. 左右 `payload=@./pad.usdc@`（或分文件但无负 scale）；`scale=(1,1,1)`。
-4. `finger_support`：默认 **`inherited`**（对齐 detector；type1 可 invisible）。
+4. `finger_support`：按所选 `support` 处理（`normal` 设 `inherited`；`None` 设 `invisible` 并关 `mesh_2` 碰撞；`extended` 内联 `elongated` 支架）。
 5. 清 `simulationOwner`；按需绑 `PadMaterials`。
-6. 登记 `Pad=<purpose>`；**通常不改 Side**。
+6. 在 `RG75.usda` 对应 `_RG75Pads_<support>` class 登记 `Pad=<purpose>`；**通常不改 Side**。
 7. 可选 `Sensors=<name>`（scanner 挂 `gripper_base`，TF 常与臂无关）。
 8. PhysX 验收；session layer 切 variant，勿写进金色默认。
 

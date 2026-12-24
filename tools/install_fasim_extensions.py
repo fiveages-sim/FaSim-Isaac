@@ -15,7 +15,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSIONS = ("fasim.replicator.sdg", "fasim.ros2.nodes", "fasim.steering.nodes")
-PROFILES = ("", ".newton", ".streaming", ".newton.streaming")
+PROFILES = ("", ".fabric", ".newton", ".streaming", ".newton.streaming")
 
 
 def kit_update(path):

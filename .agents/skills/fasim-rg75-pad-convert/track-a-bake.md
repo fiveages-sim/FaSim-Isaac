@@ -32,7 +32,7 @@ Golden：`heavy_carry/`（非对称 + 臂 CAD）、`load_type1/`（对称臂 + �
 3. 从 geometries/instances/materials **subset bake**（优先）；慎用旧 `components/*.usdc`（heavy 曾错位）。
 4. 保留 mesh 内 `scale≈0.001` / 本地旋转。
 5. 写 mount：清 `simulationOwner`；可选 `PadMaterials`。
-6. `RG75.usda` **仅追加** `Pad=<purpose>`（不改默认选中）。
+6. `RG75.usda` **仅向对应 `_RG75Pads_<support>` class 追加** `Pad=<purpose>`（Track A 整爪自含支架通常进 `_RG75Pads_None`；不改根 `variantSet "Pad"` 与默认选中）。
 7. Side sticky / mujoco overs：**默认跳过**；仅当用户明确授权「可以改 Side / Physics」且确有臂间 CAD 时再动。
 8. PhysX 验收；删临时 `RG75_*_Left/Right`（勿留在仓库）。
 

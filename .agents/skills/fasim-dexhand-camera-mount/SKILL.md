@@ -8,7 +8,8 @@ description: >-
   plastic material overrides, optical_frame Camera deactivation + left/right_hand_camera
   & ROS=enable wiring, robot-side ISO-50 M6 bolt-hole angular offset diagnosis, and
   M6_CCS EE variantSet "Sensor" LIVERPS lockstep for xformOp:orient and
-  AssemblerFixedJoint.localRot0. Always run the intake checklist before editing.
+  AssemblerFixedJoint.localRot0. Always run the interactive intake dialogue
+  before editing.
 ---
 
 # FaSim Dexterous Hand Camera Bracket Mount
@@ -28,30 +29,34 @@ description: >-
 
 ---
 
-## 0. 问诊模板（先问再改）
+## 0. 交互式问诊（先问再改）
 
-```
-【DexHand 相机支架适配问诊】
-1. 目标灵巧手与 Sensor 变体名？（例：RobotEra/Xhand1，Sensor="d405_v2"）
-2. 支架来源？
-   [ ] 复用已有支架（如 L6/payloads/Sensor/d405/brace.usd）
-   [ ] 新 CAD 资产（.usdc / .usd 路径：________）
-   [ ] 是否已提供 Isaac GUI 初对齐草稿 .usda？（路径：________）
-3. 相对位姿约束？
-   [ ] 法兰 print 相对 hand_base 不变；支架相对 hand_base/法兰 不变
-   [ ] 需对齐某参考手在臂端的空间位姿（例：Xhand1 d405 对齐 L6）
-4. 相机型号与绕光轴（180° 二选一）安装朝向？（默认 sensors/realsense/d405.usd）
-   [ ] 图像正向（+Y_cam 朝向手指 +Z_hb），USB-C 朝外
-   [ ] USB-C 朝内侧手腕（靠近支架颈部 Ø5.3mm 穿线孔；注意左右镜像时手性权衡）
-5. 机器人侧法兰安装孔是否有角度偏差？
-   [ ] 无（保持臂端 EE Rz=+180°）
-   [ ] 有 → 是否授权在机械臂 EE 挂载中按 variantSet "Sensor" 同步旋转整手及 AssemblerFixedJoint？（并二选一确认旋转方向）
-6. 支架材质？
-   [ ] 保持资产自带材质（如 d405pad.usdc 的 plastic_black）
-   [ ] 覆写为黑色塑料（base=(0.01,0.01,0.01), metallic=0.05, roughness=1）
-```
+采用**「预检预填 → 分 2 轮渐进点选 → 确认门禁」**机制，不要把静态表单一次性甩给用户：
 
-复述确认：**目标 hand/Sensor 变体、支架路径与位姿基准、USB-C/图像朝向、是否修改臂 EE `Sensor` 变体及目标角度**。确认后再写文件。
+- **预检预填**：先从用户首句提取目标灵巧手、Sensor 变体名、支架或草稿路径；若已提供路径，先**只读**查看目标手现有 `Sensor` 变体与支架自带材质，已明确的项直接跳过。
+- **优先点选组件**：使用内置交互问答工具（Antigravity `ask_question` / Cursor `AskQuestion`），推荐项置顶并标 `(Recommended)`，自定义项交给工具自带 `Other` 输入。无交互工具时退化为同结构的 2 轮精简文本追问。
+- **快车道**：若用户首句已给齐全部核心决策，直接进入**确认门禁**。
+
+### Round 1：目标、支架来源与机械臂挂载边界（跳过已知项）
+
+| 决策项 | 交互类型 | 选项（首项按预检结果标 `(Recommended)`） |
+|---|---|---|
+| **目标手与 Sensor 变体名** | 单选（首句未给时问） | 列出常见目标组合候选（如 `RobotEra/Xhand1 · d405_v2` / `LinkerHands/L6 · d405`）+ `Other` 自填 |
+| **支架来源** | 单选 | `新 CAD 资产（.usdc/.usd，含可选 Isaac GUI 初对齐草稿 .usda）` · `复用已有支架（如 L6/payloads/Sensor/d405/brace.usd）` |
+| **相对位姿约束** | 单选 | `法兰 print 与支架相对 hand_base 不变（保持 CAD / 草稿基准）` · `对齐某参考手在臂端的空间位姿（例：Xhand1 d405 对齐 L6）` |
+| **机器人侧法兰螺孔角度偏差** | 单选 | `无偏差，不改臂端 EE（保持 Rz=+180°）` · `有或待检测偏差 → 授权在臂端 EE 的 variantSet "Sensor" 内同步旋转整手及 AssemblerFixedJoint（Step 1 算完两候选角后再二选一拍板）` |
+
+### Round 2：光学手性、材质与路径补全（按 Round 1 动态裁剪）
+
+| 决策项 | 触发条件 | 交互类型与选项 |
+|---|---|---|
+| **相机型号与绕光轴 180° 朝向** | 首句未明确（默认 `sensors/realsense/d405.usd`） | 单选（**必须显式提示手性权衡**：D405 实体不随支架负尺度镜像 `det=+1`，两手无法同时满足图像均正立且 USB-C 均朝内）：`图像正向（+Y_cam 朝向手指 +Z_hb），USB-C 朝外（左右手图像均正立）` · `USB-C 朝内侧手腕穿线孔 Ø5.3mm（左右镜像时一侧图像倒置 180°）` |
+| **支架材质** | 首句未明确 | 单选：`保持资产自带材质（如 d405pad.usdc 的 plastic_black）` · `覆写为黑色塑料（base=(0.01,0.01,0.01), metallic=0.05, roughness=1）` |
+| **路径补全** | 仅当 Round 1 选了新 CAD / GUI 草稿 / 参考手对齐且首句未给路径时 | 用简短问答补齐 `.usdc`/`.usd`、草稿 `.usda` 或参考手路径 |
+
+### 确认门禁（写文件前必经）
+
+复述确认：**目标 hand/Sensor 变体、支架路径与位姿基准、USB-C/图像朝向与左右手性取舍、是否授权修改臂端 EE `Sensor` 变体**。通过交互单选（`(Recommended) 确认，开始执行` / `调整部分选项`）或用户明确确认后再写文件。（若 Step 1 检出法兰螺孔角度偏差，再单独弹一次交互单选对两个精确匹配候选角拍板。）
 
 ---
 

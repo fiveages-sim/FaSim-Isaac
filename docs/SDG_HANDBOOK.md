@@ -193,26 +193,27 @@ source install/setup.bash
 
 ```bash
 ISAACSIM_DIR="${HOME}/isaacsim"
-RUN_PHYSICS_BACKEND=newton
-RUN_KIT_PROFILE=newton-physx
+RUN_PHYSICS_BACKEND=physx
+RUN_FABRIC_MODE=0
+RUN_KIT_PROFILE=sdg
 RUN_SET_CPU_PERFORMANCE=auto
 RUN_ROS2_WS="${HOME}/ros2_ws"
 RUN_ISAAC_ROS_WS="${HOME}/FaSim-Isaac/isaac_jazzy_ws"
 ```
 
-用 `./run.sh --help`、`./run.sh --list-kit-profiles` 核对当前分支参数。随后通过 `./run.sh` 启动，脚本负责 source 工作空间及处理 Isaac 的 ROS 动态库路径。不要绕过它另起一套外部控制器。`newton` 启动入口不等于必须把 USD 的 Physics 变体改成 MuJoCo；这里沿用已验证的 `newton-physx` 组合。
+用 `./run.sh --help`、`./run.sh --list-kit-profiles` 核对当前分支参数。随后通过 `./run.sh` 启动，脚本负责 source 工作空间及处理 Isaac 的 ROS 动态库路径。不要绕过它另起一套外部控制器。6.3 已将 Newton 合并进标准 `isaac-sim.sh` / `isaac-sim.streaming.sh`，直接以 `--physics physx --kit-profile sdg` 启动即可（无需再从 Newton 入口启动后手切；旧 6.2 环境下的 `newton-physx` 会自动映射为 `sdg`）。
 
 **SDG 的实际物理后端必须是 PhysX（2026-12-06 补充）**。正确顺序是：
 
-1. `./run.sh` 选择 `newton` 启动入口和 `newton-physx` 预设，等待 Isaac 启动完成。
-2. **先在 Isaac 内切换实际 Physics Engine 为 PhysX，并确认切换完成。**
+1. `./run.sh --physics physx --kit-profile sdg` 启动，等待 Isaac 启动完成。
+2. **确认实际 Physics Engine 为 PhysX**（若在旧版 6.2 或曾经切过 Newton，需先在空场景切回 PhysX 并确认完成）。
 3. 再打开项目的 env USDA，例如 W2 接力的 `env/W2/default.usda`。
 4. G1 按第 13 节让站立策略触发 Play，G1D 和 W2 直接 Play。等待内部控制器完成配置和激活，确认 active、clock/关节反馈正常；刚 Play 时短暂 unconfigured 不代表启动失败，应在有界等待后检查。
 5. 最后通过 SDG 检查基线并开始采集。
 
 `run.sh --usd` 会自动打开场景，`--autoplay` 还会触发 Play。使用上述流程时不要传这两个参数，以便在空场景先确认 PhysX，并让 G1 的站立策略控制 Play。
 
-`newton-physx` 只是 Kit 参数预设：关闭 CUDA graph 物理步进及异步/手动渲染节流，**不会调用求解器切换**。Newton app 默认可能自动激活 Newton；不能用预设名、资产含 Physx API、ROS 节点活跃或 SDG socket 就绪代替后端确认。当前 SDG 的刚体、tensor view、随机化及采集链路按 PhysX 验收，不能在 Newton 下直接沿用验收结论。
+`sdg` 档位（原 6.2 的 `newton-physx`）只是 Kit 参数预设：关闭异步/手动渲染节流及 Newton CUDA graph 物理步进，**不会替代后端确认**。不能用预设名、资产含 Physx API、ROS 节点活跃或 SDG socket 就绪代替后端确认。当前 SDG 的刚体、tensor view、随机化及采集链路按 PhysX 验收，不能在 Newton 下直接沿用验收结论。
 
 需要脚本化时，使用 Isaac 内现有接口（须在应用中执行，不是在普通系统 Python 中运行）：
 
@@ -549,7 +550,7 @@ motion:
 
 **叶片单轮在线复现（2026-12-18）**　使用第 2.3 节的 composer `224f436`。先检查本机 W2 的规划 URDF。实测 `m6_ccs_description` 的双臂安装座 Y 为 ±68 mm，原 W2 资产为 ±62 mm。项目的 `env/Anigon/sdg.usda` 叠加 `default.usda`，同时对齐双臂初始位姿和固定关节锚点。若后续模型变化，先重新核对安装座与 FK。单独打开 `default.usda` 也可能完成任务，但在这套模型下左右 FK 各偏 6 mm。
 
-1. 按第 2.2 节启动 `newton-physx`，先切 PhysX，再打开上述 `sdg.usda` 并 Play。检查内置运控、Prim 服务和 Nav2 已就绪。编排预设 `default` 不会打开或重置 USD。
+1. 按第 2.2 节以 `--physics physx --kit-profile sdg` 启动并确认实际引擎为 PhysX，再打开上述 `sdg.usda` 并 Play。检查内置运控、Prim 服务和 Nav2 已就绪。编排预设 `default` 不会打开或重置 USD。
 2. 在扩展目录设置 `SDG_ROBOT=fiveages_w2` 和 `SDG_TASK=siemens_transfer_blade`，执行上面的预检。执行 `./scripts/sdg.sh motion --robot "$SDG_ROBOT" --task "$SDG_TASK"`，检查四项 Judge 和工作台放置结果。
 3. 恢复初始场景和导航状态后再执行 `./scripts/sdg.sh auto --rounds 1 --no-export --robot "$SDG_ROBOT" --task "$SDG_TASK"`。本例按固定布局验收，未验证跨轮自动复位。确认 `task_success`、报告和 `diag`，再按导出章节检查数据。
 4. 实测双手抓取、翻转、导航后持稳、放置均通过。三路 RGB-D 共 844 组，20 Hz，最终连续 123 帧通过几何判定。`ee_absolute_gripper` 导出和 LeRobot 加载通过，16 维动作仅含双臂 EE 和夹爪，复现移动段还需导航控制。

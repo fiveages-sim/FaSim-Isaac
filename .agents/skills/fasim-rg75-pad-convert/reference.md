@@ -8,7 +8,8 @@ name: fasim-rg75-pad-convert-reference
 
 | 术语 | 含义 |
 |------|------|
-| **Pad** | 根 variant：换 tip；选项名=用途 |
+| **support** | 夹指支架 variant（`None` / `normal` / `extended` / `all`），决定 Pad 归属的 `_RG75Pads_*` 分组与支架几何 |
+| **Pad** | 根 variant：换 tip；选项名=用途，通过 `_RG75Pads_<support>` class 单次登记 |
 | **side** | 关节 `left_`/`right_` 前缀；可 sticky 相机/`arm` |
 | **arm**（nested） | **臂间** tip CAD；仅 heavy 式；Side sticky |
 | **指间 L/R** | 同一夹爪左右指 tip；Track C 两 usdc；**不**靠 Side 互换 |
@@ -43,6 +44,20 @@ Pad/<name>/
   <name>.usda          # 或 payload.usda
   pad.usdc             # Track C 另加 pad_right.usdc（镜像）
 ```
+
+## 支架分组与 `RG75.usda` 登记机制（`support` variant）
+
+`RG75.usda` 根 prim 的 `variantSets` 顺序为 `["Physics", "flange", "side", "support", "Pad", "Sensors"]`（加 `append variantSets = "Robot"`）。根 `RG75` 的 `variantSet "Pad"` **仅保留 `"none" {}`**，每个 Pad 按所属支架**只登记一次**到对应 class（Property 命令按 class 名读取分组）：
+
+| `support` | 登记 class | 支架基线层（`Pad=none` 时生效） | Pad 层支架要求 | 代表 Pad |
+|---|---|---|---|---|
+| `None` | `_RG75Pads_None` | `Support/None.usda`（隐藏并关碰 `mesh_2`） | 按需隐藏 `finger_support` 或自含整爪 | `heavy_carry`、`load_type1`、`type1` |
+| `normal` | `_RG75Pads_normal` | `Support/normal.usda`（原厂 `mesh_2`） | `finger_support` 设 `visibility = "inherited"` | `detector_type1`、`flat_type1..2`、`heavy_type2..8`、`load_type2..5`、`type2` |
+| `extended` | `_RG75Pads_extended` | `Support/extended.usda` + `Support/finger_support.usdc` | **必须在 Pad `.usda` 内自包含 `elongated` 支架覆写**（设 `finger_support` `instanceable = false`、隐藏并关碰 `mesh_2`、挂 `def "elongated" (prepend payload = @../../Support/finger_support.usdc@)` 及 `Post`/`Foot` `collision_boxes`），保证 `support=extended` 与 `support=all` 行为一致 | `heavy_type9`、`hook_type` |
+| `all`（默认继承） | 引用上述三组 class | — | 兼容旧场景直接选任意 `Pad` | 全部 Pad |
+
+- **特殊闭合限位隔离**（如 `hook_type`）：若 Pad 因钩爪防干涉需要收紧闭合限位（`lowerLimit` / `targetPosition` / `state:position`），不要直接改全局 `Physics/`；按 `hook_type/closure.usda` + `class "_RG75HookClosure"` / `"_RG75HookLimits"` 通过 `inherits` 仅在对应 `support` + `Pad` 组合下生效。
+- **内联碰撞体约定**：除 `def Cube` 外，也允许在 `collision_boxes` 内直接内联解析凸包 `def Mesh`（`physics:approximation = "convexHull"`、`purpose = "guide"`、`visibility = "invisible"`、`physxCollision:contactOffset = 0.0005`、`restOffset = 0`），不额外拆分 `colliders.usda`，确保每个 Pad 目录干净（1 个入口 `.usda` + tip `.usdc`）。
 
 ## Side sticky（默认只读；须用户授权才追加）
 
@@ -91,7 +106,7 @@ def Xform "collision_boxes" {
 
 路径必须属于该 Pad；`delete` Physx* collision API，保留通用 Physics*。
 
-- **LIVERPS 优先级陷阱**：`RG75.usda` 中 `variantSets` 顺序为 `["Physics","flange","side","Pad","Sensors"]`，**`Physics` 强于 `Pad`**。
+- **LIVERPS 优先级陷阱**：`RG75.usda` 中 `variantSets` 顺序为 `["Physics","flange","side","support","Pad","Sensors"]`，**`Physics` 强于 `Pad`**。
 - 当已有 Pad（如 `heavy_carry`）从 mesh 碰撞升级为 Track C2 解析 `def Cube` 时，**必须删除** `Physics/mujoco.usda` 中对应的旧 `mesh` 碰撞 `over`，否则 `Physics=mujoco` 下会重新激活视觉 mesh 碰撞。
 
 ```usda
@@ -131,7 +146,8 @@ prepend rel material:binding:physics = </RG75/Looks/PadMaterials>
 
 ## 校验（推荐 C2 全组合自检）
 
-- 遍历 `side={left,right} × Physics={physx,mujoco}`（通过 session layer，**不污染** `RG75.usda` 默认选中：`Pad=none`、`Physics=physx`、`side=default`、`Sensors=none`、`flange=none`）：
-  - 活跃 `Mesh` 碰撞体数 `== 0`；全部活跃碰撞体均为 `invisible` `collision_boxes/Cube_*`，具备 `PhysicsCollisionAPI` + `PhysxCollisionAPI`、`</RG75/Looks/PadMaterials>`、空 `simulationOwner`、局部 `scale > 0`、世界 `det > 0`。
+- 遍历 `support={所属分组, all} × side={left,right} × Physics={physx,mujoco}` 及 `support={None,normal,extended,all} × Pad=none`（通过 session layer，**不污染** `RG75.usda` 默认选中：`Pad=none`、`Physics=physx`、`side=default`、`Sensors=none`、`flange=none`，`support` 沿用继承默认 `all`）：
+  - 活跃 `Mesh` 视觉碰撞体数 `== 0`；全部活跃碰撞体均为 `invisible` `collision_boxes` 下的原生 `def Cube` 或解析凸包 `def Mesh`（`purpose="guide"`），具备 `PhysicsCollisionAPI` + `PhysxCollisionAPI`、`</RG75/Looks/PadMaterials>`、空 `simulationOwner`、局部 `scale > 0`、世界 `det > 0`。
+  - 若归属 `support=extended`，确认 `support=extended` 与 `support=all` 两种组合下 `elongated` 支架几何与 `Post`/`Foot` 碰撞集完全一致。
   - 对比改前基线：视觉顶点最大误差 `< 1e-3 mm`、`pad_tcp`（若有）误差 `< 1e-6`；对称侧 L/R `flipX` 误差 `< 0.05 mm`。
   - 生成真实 2D 截平面图（含 1 mm 网格局部放大）目视复核卡扣与限位凹槽；最后在 Isaac 中看开合与碰撞轮廓。
