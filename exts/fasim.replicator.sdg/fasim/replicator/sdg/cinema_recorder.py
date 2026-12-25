@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections import deque
 import datetime
+import fnmatch
 import json
 from pathlib import Path
 import queue
@@ -73,7 +74,103 @@ def _get_physics_sim_view() -> Any:
     return None
 
 
-def _get_physics_dt(default: float = 0.005) -> float:
+def _match_prim_pattern(path: str, pattern: str) -> bool:
+    pat = str(pattern or "/World/**").strip()
+    if not path.startswith("/"):
+        return False
+    if pat.endswith("/**"):
+        prefix = pat[:-3].rstrip("/")
+        return path == prefix or path.startswith(prefix + "/")
+    return fnmatch.fnmatch(path, pat)
+
+
+class _NewtonRigidBodyView:
+    """Read-only RigidBodyView adapter backed by Newton's ``state_0.body_q`` GPU buffer."""
+
+    def __init__(self, nstage: Any, indices: np.ndarray, prim_paths: list[str], scene_scale: float = 1.0) -> None:
+        self._nstage = nstage
+        self._indices = np.asarray(indices, dtype=np.int64)
+        self.prim_paths = list(prim_paths)
+        self.count = len(self.prim_paths)
+        self._scene_scale = float(scene_scale)
+
+    def get_transforms(self) -> np.ndarray:
+        state = getattr(self._nstage, "state_0", None)
+        body_q = getattr(state, "body_q", None) if state is not None else None
+        if body_q is None:
+            return np.empty((0, 7), dtype=np.float32)
+        arr = _to_numpy_f32(body_q)
+        if arr.ndim != 2 or arr.shape[1] != 7:
+            return np.empty((0, 7), dtype=np.float32)
+        out = arr[self._indices].copy()
+        if abs(self._scene_scale - 1.0) > 1e-6:
+            out[:, :3] *= self._scene_scale
+        return out
+
+
+class _NewtonStepSubscription:
+    """Handle matching ``omni.physx`` subscription ``.unsubscribe()`` interface."""
+
+    def __init__(self, sim_iface: Any, sub_id: int) -> None:
+        self._sim_iface = sim_iface
+        self._sub_id = sub_id
+
+    def unsubscribe(self) -> None:
+        if self._sub_id is not None:
+            self._sim_iface.unsubscribe_physics_on_step_events(self._sub_id)
+            self._sub_id = None
+
+
+def _try_create_newton_rb_view(prim_pattern: str) -> _NewtonRigidBodyView | None:
+    """Return a Newton-backed rigid-body view if Isaac Sim is currently stepping Newton."""
+    try:
+        import isaacsim.physics.newton.impl.extension as newton_ext
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        nstage = newton_ext.acquire_stage()
+    except Exception:  # noqa: BLE001
+        return None
+    if nstage is None:
+        return None
+    model = getattr(nstage, "model", None)
+    state = getattr(nstage, "state_0", None)
+    if model is None or state is None or getattr(state, "body_q", None) is None:
+        return None
+    raw_labels = getattr(model, "body_label", None)
+    if not raw_labels:
+        return None
+
+    indices: list[int] = []
+    paths: list[str] = []
+    seen: set[str] = set()
+    for idx, raw_lbl in enumerate(raw_labels):
+        lbl = str(raw_lbl or "").strip()
+        if not lbl or lbl in seen or not _match_prim_pattern(lbl, prim_pattern):
+            continue
+        seen.add(lbl)
+        indices.append(idx)
+        paths.append(lbl)
+    if not paths:
+        return None
+
+    scene_scale = 1.0
+    try:
+        import omni.usd
+        from pxr import UsdGeom
+
+        usd_stage = omni.usd.get_context().get_stage()
+        if usd_stage is not None:
+            mpu = float(UsdGeom.GetStageMetersPerUnit(usd_stage) or 1.0)
+            if mpu > 0.0:
+                scene_scale = 1.0 / mpu
+    except Exception:  # noqa: BLE001
+        pass
+
+    return _NewtonRigidBodyView(nstage, np.asarray(indices, dtype=np.int64), paths, scene_scale=scene_scale)
+
+
+def _get_physics_dt(default: float = 0.005, *, is_newton: bool = False) -> float:
     """Read true physics step dt (prefer USD PhysicsScene timeStepsPerSecond over Kit render dt)."""
     try:
         import omni.usd
@@ -81,13 +178,19 @@ def _get_physics_dt(default: float = 0.005) -> float:
 
         stage = omni.usd.get_context().get_stage()
         if stage is not None:
+            attr_order = (
+                ("newton:timeStepsPerSecond", "physxScene:timeStepsPerSecond")
+                if is_newton
+                else ("physxScene:timeStepsPerSecond", "newton:timeStepsPerSecond")
+            )
             for prim in stage.Traverse():
                 if prim.IsA(UsdPhysics.Scene):
-                    attr = prim.GetAttribute("physxScene:timeStepsPerSecond")
-                    if attr and attr.IsValid():
-                        hz = float(attr.Get() or 0.0)
-                        if hz > 0.0:
-                            return 1.0 / hz
+                    for attr_name in attr_order:
+                        attr = prim.GetAttribute(attr_name)
+                        if attr and attr.IsValid():
+                            hz = float(attr.Get() or 0.0)
+                            if hz > 0.0:
+                                return 1.0 / hz
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -164,23 +267,27 @@ def start_record(
     if _REC.get("active"):
         return {"ok": False, "error": "Cinema recording already active; call cinema_record_stop first"}
 
-    import omni.physx
     import omni.timeline
 
     timeline = omni.timeline.get_timeline_interface()
     if not timeline.is_playing():
         return {"ok": False, "error": "Simulation timeline is not playing; start Play before recording"}
 
-    sim_view = _get_physics_sim_view()
-    if sim_view is None:
-        return {"ok": False, "error": "Physics SimulationView is unavailable; ensure PhysX is playing"}
-
-    rb_view = sim_view.create_rigid_body_view(str(prim_pattern or "/World/**"))
-    if rb_view is None or int(getattr(rb_view, "count", 0)) <= 0:
-        return {"ok": False, "error": f"No rigid bodies matched pattern {prim_pattern!r}"}
+    eff_pattern = str(prim_pattern or "/World/**")
+    backend_name = "physx"
+    rb_view: Any = _try_create_newton_rb_view(eff_pattern)
+    if rb_view is not None:
+        backend_name = "newton"
+    else:
+        sim_view = _get_physics_sim_view()
+        if sim_view is None:
+            return {"ok": False, "error": "Physics SimulationView is unavailable; ensure PhysX or Newton is playing"}
+        rb_view = sim_view.create_rigid_body_view(eff_pattern)
+        if rb_view is None or int(getattr(rb_view, "count", 0)) <= 0:
+            return {"ok": False, "error": f"No rigid bodies matched pattern {prim_pattern!r}"}
 
     paths = [str(p) for p in rb_view.prim_paths]
-    physics_dt = _get_physics_dt(0.005)
+    physics_dt = _get_physics_dt(0.005, is_newton=(backend_name == "newton"))
     eff_fps = max(1, int(sample_fps or 30))
     sample_period = 1.0 / float(eff_fps)
 
@@ -272,11 +379,28 @@ def start_record(
             if _REC["errors"] <= 3:
                 _log(f"WARN rigid-body sample error #{_REC['errors']}: {exc}")
 
-    sub = omni.physx.get_physx_interface().subscribe_physics_step_events(_on_physics_step)
+    if backend_name == "newton":
+        import omni.physics.core
+
+        sim_iface = omni.physics.core.get_physics_simulation_interface()
+
+        def _on_newton_step(step_dt: float, _ctx: Any = None) -> None:
+            _on_physics_step(step_dt)
+
+        sub_id = sim_iface.subscribe_physics_on_step_events(
+            on_update=_on_newton_step,
+            pre_step=False,
+            order=0,
+        )
+        sub = _NewtonStepSubscription(sim_iface, sub_id)
+    else:
+        import omni.physx
+
+        sub = omni.physx.get_physx_interface().subscribe_physics_step_events(_on_physics_step)
     _REC["sub"] = sub
 
     _log(
-        f"Pass 1 recording started -> {out_dir} "
+        f"Pass 1 recording started [{backend_name}] -> {out_dir} "
         f"({len(paths)} rigid bodies @ {eff_fps}Hz sim-time, physics_dt={physics_dt*1000:.2f}ms)"
     )
     return {

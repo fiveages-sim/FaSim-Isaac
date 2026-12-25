@@ -125,6 +125,34 @@ def test_group_grippers_and_topics(suction_mod):
     assert suction_mod.normalize_namespace("/w2_01/") == "w2_01"
 
 
+def test_newton_weld_eq_data_math(suction_mod):
+    import math
+
+    # Part at (1.2, -0.3, 0.8), gripper at (1.0, -0.3, 0.9) rotated +90 deg around Y
+    c = math.cos(math.pi / 4.0)
+    s = math.sin(math.pi / 4.0)
+    q_grip = (c, 0.0, s, 0.0)
+    q_part = (1.0, 0.0, 0.0, 0.0)
+    p_grip = (1.0, -0.3, 0.9)
+    p_part = (1.2, -0.3, 0.8)
+
+    data = suction_mod.compute_mjwarp_weld_eq_data(p_part, q_part, p_grip, q_grip, torquescale=1.0)
+    assert len(data) == 12
+    # Check pos2 == pos1: p_grip + R(q_grip) @ anchor1 == p_part + R(q_part) @ anchor2
+    anchor1 = data[0:3]
+    p2_world = suction_mod._qrot(q_grip, anchor1)
+    assert math.isclose(p_grip[0] + p2_world[0], p_part[0], abs_tol=1e-9)
+    assert math.isclose(p_grip[1] + p2_world[1], p_part[1], abs_tol=1e-9)
+    assert math.isclose(p_grip[2] + p2_world[2], p_part[2], abs_tol=1e-9)
+    assert data[3:6] == [0.0, 0.0, 0.0]
+    # Check q_part * relpose == q_grip
+    relpose = data[6:10]
+    q_check = suction_mod._qmul(q_part, relpose)
+    for a, b in zip(q_check, q_grip):
+        assert math.isclose(a, b, abs_tol=1e-9)
+    assert data[10] == 1.0
+
+
 @pytest.mark.parametrize(
     "joint_path,joint_name,scope_path,expected",
     [

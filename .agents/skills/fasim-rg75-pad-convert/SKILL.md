@@ -163,7 +163,7 @@ tip usdc 且旋转可对齐？ ──是──► B
 | heavy_type9 | `Pad/heavy_type9/` | C2（`extended`）加长三孔支架自包含 + 内联凸包 `def Mesh` + `pad_tcp`（Z180+5°） |
 | hook_type | `Pad/hook_type/` | C2（`extended`）加长支架第一孔对齐 + `closure.usda`（经 `_RG75HookClosure` 隔离闭合限位） |
 | load_type1 | `Pad/load_type1/` | A（`None`），无 Side |
-| load_type2 | `Pad/load_type2/` | C1 双 usdc（`normal`），无 Side |
+| load_type2 | `Pad/load_type2/` | C1 双 usdc（`normal`），`contactOffset=0.002` + `purpose="guide"` + 校准 `pad_tcp`，无 Side |
 | load_type4..5 / flat_type1..2 | `Pad/load_type4..5/` `Pad/flat_type1..2/` | C2（`normal`）单 usdc 视觉镜像 + 解析 Cube，无 Side |
 | scanner | `Sensor/scanner_type1/` | Sensors |
 | Side | `Side/left\|right.usda` | **默认只读** |
