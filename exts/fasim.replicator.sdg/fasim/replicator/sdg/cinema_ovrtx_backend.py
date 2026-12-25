@@ -15,11 +15,14 @@ import gc
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
 import tomllib
 from typing import Any, Mapping, Sequence
+import urllib.error
+import urllib.request
 
 import numpy as np
 
@@ -145,6 +148,52 @@ def _resolve_asset_root(isaac_dir: str | Path | None = None) -> str:
     if profile in _DEFAULT_ASSET_ROOTS:
         return _DEFAULT_ASSET_ROOTS[profile]
     return _DEFAULT_ASSET_ROOTS["us"]
+
+
+_ISAAC_VERSION_RE = re.compile(r"(/Assets/Isaac/)(\d+\.\d+)(/|$)")
+_ASSET_URL_CACHE: dict[tuple[str, str], str] = {}
+
+
+def _resolve_asset_url_with_fallbacks(
+    asset_root: str,
+    rel: str,
+    fallbacks: Sequence[str] = ("6.1", "6.0"),
+) -> str:
+    """Resolve ``asset_root/rel``, falling back across Isaac asset versions on HTTP 404.
+
+    Mirrors ``mount_asset_root.py`` so SimReady assets absent from newer CDN versions
+    (e.g. ``Lime_A01`` on China 6.3 -> 6.1) mount identically in Pass 2 OVRTX.
+    """
+    cache_key = (asset_root, rel)
+    if cache_key in _ASSET_URL_CACHE:
+        return _ASSET_URL_CACHE[cache_key]
+
+    roots = [asset_root.rstrip("/")]
+    for ver in fallbacks:
+        m = _ISAAC_VERSION_RE.search(roots[0])
+        if m:
+            cand = _ISAAC_VERSION_RE.sub(rf"\g<1>{ver}\g<3>", roots[0], count=1)
+            if cand not in roots:
+                roots.append(cand)
+
+    rel_clean = rel.lstrip("/")
+    for r in roots:
+        url = f"{r}/{rel_clean}"
+        if not url.startswith(("http://", "https://")):
+            _ASSET_URL_CACHE[cache_key] = url
+            return url
+        try:
+            req = urllib.request.Request(url, method="HEAD")
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                if 200 <= int(resp.status) < 400:
+                    _ASSET_URL_CACHE[cache_key] = url
+                    return url
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError):
+            continue
+
+    fallback_url = f"{roots[0]}/{rel_clean}"
+    _ASSET_URL_CACHE[cache_key] = fallback_url
+    return fallback_url
 
 
 def _usda_asset_path(target: str) -> str:
@@ -706,6 +755,7 @@ def render_take_ovrtx(
     crf: int = 16,
     gpu: str | None = None,
     cache_root: str | Path | None = None,
+    start_frame: int = 0,
 ) -> dict[str, Any]:
     """Standalone OVRTX + OVStage Pass 2 offline cinematography renderer."""
     from .cinema_renderer import (
@@ -850,7 +900,7 @@ def render_take_ovrtx(
     if rel_payloads:
         asset_root = _resolve_asset_root()
         for ppath, rel in sorted(rel_payloads.items()):
-            full_url = f"{asset_root.rstrip('/')}/{rel.lstrip('/')}"
+            full_url = _resolve_asset_url_with_fallbacks(asset_root, rel)
             prim_payloads[ppath] = full_url
             _log(f"Asset-root payload: {ppath} -> {full_url}")
 
@@ -1160,14 +1210,33 @@ def render_take_ovrtx(
                 del step_out
                 return out_imgs
 
-            # Warmup shaders & remote asset streaming on first frame
-            if plans:
+            eff_start_frame = max(0, min(int(start_frame or 0), len(plans)))
+
+            # Warmup shaders & remote asset streaming
+            if plans and eff_start_frame == 0:
                 _apply_frame_state(plans[0], use_filter=False)
                 warm_prods = {main_prod_path}
                 if pip_prod_path is not None:
                     warm_prods.add(pip_prod_path)
                 _step_and_read(warm_prods, is_cut=True)
                 director.reset_filters()
+            elif plans and eff_start_frame > 0:
+                # Replay CameraDirector smoothing state to exact resume frame, then warm up
+                # shaders + RTPT temporal history on the last few frames before eff_start_frame.
+                warm_count = min(eff_start_frame, 6)
+                warm_begin = eff_start_frame - warm_count
+                for p_skip in plans[:warm_begin]:
+                    director.evaluate_frame(p_skip, track.sample_prim_pose, use_filter=True)
+                warm_prods = {main_prod_path}
+                if pip_prod_path is not None:
+                    warm_prods.add(pip_prod_path)
+                for j_w, p_w in enumerate(plans[warm_begin:eff_start_frame]):
+                    _apply_frame_state(p_w, use_filter=True)
+                    _step_and_read(warm_prods, is_cut=(j_w == 0))
+                _log(
+                    f"Resuming from frame {eff_start_frame}/{len(plans)} "
+                    f"(sim_t={plans[eff_start_frame].sim_t:.3f}s, warmed {warm_count} frames)"
+                )
 
             def _render_one(
                 plan: RenderFramePlan,
@@ -1307,10 +1376,15 @@ def render_take_ovrtx(
             ffmpeg_proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE)
             assert ffmpeg_proc.stdin is not None
 
-            n_frames = len(plans)
+            render_plans = plans[eff_start_frame:]
+            n_frames = len(render_plans)
             render_t0 = time.monotonic()
-            prev_shot_key: tuple[str, float] | None = None
-            for idx, plan in enumerate(plans):
+            prev_shot_key: tuple[str, float] | None = (
+                (plans[eff_start_frame - 1].active.shot.name, plans[eff_start_frame - 1].active.start_sim_t)
+                if eff_start_frame > 0
+                else None
+            )
+            for idx, plan in enumerate(render_plans):
                 cur_shot_key = (plan.active.shot.name, plan.active.start_sim_t)
                 is_cut = (
                     prev_shot_key is None
@@ -1324,8 +1398,9 @@ def render_take_ovrtx(
                     elapsed = max(1e-6, time.monotonic() - render_t0)
                     rfps = (idx + 1) / elapsed
                     eta = (n_frames - (idx + 1)) / max(rfps, 1e-6)
+                    abs_frame = eff_start_frame + idx + 1
                     _log(
-                        f"  frame {idx + 1:4d}/{n_frames} ({100.0 * (idx + 1) / n_frames:5.1f}%) "
+                        f"  frame {abs_frame:4d}/{len(plans)} ({100.0 * abs_frame / max(1, len(plans)):5.1f}%) "
                         f"| sim_t={plan.sim_t:6.2f}s | shot={plan.active.shot.name} "
                         f"| {rfps:.2f} fps | ETA {eta:.0f}s"
                     )

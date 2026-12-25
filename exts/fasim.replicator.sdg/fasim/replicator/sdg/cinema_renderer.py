@@ -531,6 +531,7 @@ def render_take(
     backend: str = "isaac",
     gpu: str | None = None,
     cache_root: str | Path | None = None,
+    start_frame: int = 0,
 ) -> dict[str, Any]:
     """Offline Pass 2 renderer: ``take_dir`` -> constant-sim-time MP4 or keyframe previews."""
     eff_backend = str(backend or "isaac").strip().lower()
@@ -559,6 +560,7 @@ def render_take(
             crf=crf,
             gpu=gpu,
             cache_root=cache_root,
+            start_frame=start_frame,
         )
     if eff_backend != "isaac":
         raise ValueError(f"Unsupported cinema render backend: {backend!r} (expected 'isaac' or 'ovrtx')")
@@ -1193,6 +1195,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Persistent OVRTX shader/DDC cache directory (ovrtx backend only)",
     )
+    p.add_argument(
+        "--start-frame",
+        type=int,
+        default=0,
+        help="Resume rendering from exact 0-based timeline frame index (preserves camera filter & HUD sim-time; ovrtx backend)",
+    )
     return p.parse_args(argv)
 
 
@@ -1224,6 +1232,7 @@ def main(argv: list[str] | None = None) -> int:
         backend=args.backend,
         gpu=args.gpu,
         cache_root=args.cache_root,
+        start_frame=args.start_frame,
     )
     return 0
 

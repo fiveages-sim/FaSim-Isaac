@@ -81,6 +81,7 @@ class SwerveMemory:
         self.steer_actual = np.zeros(4)
         self.unwind_active = np.zeros(4, dtype=bool)
         self.has_prev_steer = False
+        self.was_stopped = True
         self.last_msg_count = -1
         self.since_msg = 0.0
         self.held_vx = 0.0
@@ -272,6 +273,7 @@ def _compute_hold_steer(
     icr_hold_eps = max(wheel_speed_eps, 0.08 * max_wheel_speed)
 
     active_wheel = np.zeros(4, dtype=bool)
+    starting_from_stop = memory.was_stopped and not stopped
     for i in range(4):
         angle = float(wheel_angles[i])
         speed = float(wheel_speeds[i])
@@ -285,13 +287,25 @@ def _compute_hold_steer(
             # against the committed destination branch (prev_pos_cmd) rather than
             # the in-transit steer_actual so 1-2 deg cmd_vel noise near ±max_abs
             # cannot abort the flip and trap the chassis in a chattering deadlock.
-            if memory.has_prev_steer and memory.unwind_active[i]:
+            # When starting from rest with a wheel left parked outside ±90 deg,
+            # re-center toward 0 so the next turn starts with >=60 deg margin to ±max_abs.
+            if (
+                max_abs > 0.0
+                and starting_from_stop
+                and memory.has_prev_steer
+                and abs(memory.steer_actual[i]) > 0.5 * np.pi
+            ):
+                ref = 0.0
+                prev_sign = 0.0
+            elif memory.has_prev_steer and memory.unwind_active[i]:
                 ref = memory.prev_pos_cmd[i]
+                prev_sign = float(np.sign(memory.prev_vel_unscaled[i]))
             elif memory.has_prev_steer:
                 ref = memory.steer_actual[i]
+                prev_sign = float(np.sign(memory.prev_vel_unscaled[i]))
             else:
                 ref = 0.0
-            prev_sign = float(np.sign(memory.prev_vel_unscaled[i]))
+                prev_sign = 0.0
             pos_cmd[i], vel_cmd[i] = _pick_steer_and_wheel_speed(
                 angle, speed, ref,
                 flip_hysteresis=float(flip_hysteresis),
@@ -319,16 +333,17 @@ def _compute_hold_steer(
 
     # Coordinated group-wall unwind: when any wheel is already forced to unwind
     # across ±max_abs (temporarily slowing the chassis), proactively unwind any
-    # sibling wheel that is already near ±max_abs (> max_abs - 26 deg) on the
-    # same tick so all wheels pivot together instead of staggering sequential stops.
+    # sibling wheel sitting outside ±90 deg (whose mirrored branch is substantially
+    # closer to 0) on the same tick so all outer-branch wheels pivot together in
+    # parallel instead of staggering sequential dead-stops 1-2 s apart.
     if max_abs > 0.0 and memory.has_prev_steer and np.any(memory.unwind_active):
-        sync_thresh = max(0.0, max_abs - 0.45)
+        sync_thresh = min(max(0.0, max_abs - 0.45), 0.5 * np.pi)
         for i in range(4):
             if not active_wheel[i] or memory.unwind_active[i]:
                 continue
             if abs(pos_cmd[i]) > sync_thresh and abs(memory.steer_actual[i]) > sync_thresh:
                 alt = _wrap_to_pi(pos_cmd[i] + np.pi)
-                if abs(alt) <= max_abs + 1e-9 and abs(alt) < abs(pos_cmd[i]) - 0.45:
+                if abs(alt) <= max_abs + 1e-9 and abs(alt) < abs(pos_cmd[i]) - 0.25:
                     pos_cmd[i] = alt
                     vel_cmd[i] = -vel_cmd[i]
                     memory.unwind_active[i] = True
@@ -365,4 +380,5 @@ def _compute_hold_steer(
     memory.prev_vel_unscaled = ik_vel
     memory.prev_pos_cmd = pos_cmd.copy()
     memory.has_prev_steer = True
+    memory.was_stopped = stopped
     return memory.steer_actual.copy(), vel_cmd
